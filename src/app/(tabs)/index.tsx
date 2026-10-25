@@ -1,0 +1,336 @@
+
+import { useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+
+type SecurityMode = 'Home' | 'Away' | null;
+
+export default function HomeScreen() {
+  const [selectedMode, setSelectedMode] = useState<SecurityMode>(null);
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.brand}>RentSecure</Text>
+          <Text style={styles.subtitle}>Your room, protected.</Text>
+        </View>
+      </View>
+
+      {/* Device Status */}
+      <View style={styles.statusCard}>
+        <Text style={styles.sectionLabel}>DEVICE STATUS</Text>
+
+        <View style={styles.statusRow}>
+          <View style={styles.statusDot} />
+
+          <View style={styles.statusInfo}>
+            <Text style={styles.cardTitle}>Security device</Text>
+            <Text style={styles.muted}>
+              Waiting for device connection
+            </Text>
+          </View>
+
+          <Text style={styles.unknown}>Unknown</Text>
+        </View>
+
+        <View style={styles.divider} />
+
+        <Text style={styles.muted}>
+          Device status will appear here when connected.
+        </Text>
+      </View>
+
+      {/* Security Mode */}
+      <Text style={styles.heading}>Security Mode</Text>
+      <Text style={styles.muted}>
+        Choose a mode to protect your rental room.
+      </Text>
+
+      <View style={styles.modeRow}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.modeCard,
+            styles.homeMode,
+            selectedMode === 'Home' && styles.selectedHome,
+            pressed && styles.pressedMode,
+          ]}
+          onPress={() => setSelectedMode('Home')}
+          accessibilityRole="button"
+          accessibilityLabel="Select Home Mode"
+          accessibilityState={{ selected: selectedMode === 'Home' }}
+        >
+          <Text style={styles.modeIcon}>⌂</Text>
+          <Text style={styles.modeTitle}>Home Mode</Text>
+          <Text style={styles.modeDescription}>
+            {selectedMode === 'Home' ? 'Selected' : 'At your room'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.modeCard,
+            styles.awayMode,
+            selectedMode === 'Away' && styles.selectedAway,
+            pressed && styles.pressedMode,
+          ]}
+          onPress={() => setSelectedMode('Away')}
+          accessibilityRole="button"
+          accessibilityLabel="Select Away Mode"
+          accessibilityState={{ selected: selectedMode === 'Away' }}
+        >
+          <Text style={styles.modeIcon}>◈</Text>
+          <Text style={styles.modeTitle}>Away Mode</Text>
+          <Text style={styles.modeDescription}>
+            {selectedMode === 'Away'
+              ? 'Selected'
+              : 'Leaving your room'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {selectedMode !== null && (
+        <View style={styles.selectionNotice}>
+          <Text style={styles.selectionTitle}>
+            {selectedMode} Mode Selected
+          </Text>
+          <Text style={styles.muted}>
+            This is a local selection only. Your security device has
+            not been configured to change modes yet.
+          </Text>
+        </View>
+      )}
+
+      {/* Information */}
+      <View style={styles.notice}>
+        <Text style={styles.noticeTitle}>Stay protected</Text>
+        <Text style={styles.noticeText}>
+          "Stay alert" "Stay vigilant"
+          "Watch your back" "Keep your eyes open".
+          -by sir Arlene
+        </Text>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F5F7F6',
+  },
+  content: {
+    padding: 20,
+    paddingTop: 56,
+    paddingBottom: 36,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 26,
+  },
+  brand: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: '#153C32',
+  },
+  subtitle: {
+    fontSize: 14,
+    color: '#64736D',
+    marginTop: 4,
+  },
+  shield: {
+    width: 52,
+    height: 52,
+    borderRadius: 17,
+    backgroundColor: '#DDEFE6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shieldText: {
+    color: '#176548',
+    fontSize: 19,
+    fontWeight: '800',
+  },
+  statusCard: {
+    backgroundColor: '#FFFFFF',
+    padding: 18,
+    borderRadius: 20,
+    marginBottom: 26,
+    borderWidth: 1,
+    borderColor: '#E5EBE7',
+  },
+  sectionLabel: {
+    color: '#78877F',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginBottom: 16,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 15,
+  },
+  statusDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: '#D6A13D',
+    marginRight: 11,
+  },
+  statusInfo: {
+    flex: 1,
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#24372F',
+  },
+  muted: {
+    color: '#78877F',
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 4,
+  },
+  unknown: {
+    color: '#93681D',
+    backgroundColor: '#FFF3D8',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  divider: {
+    height: 1,
+    backgroundColor: '#E9EEEB',
+    marginBottom: 10,
+  },
+  heading: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#20392F',
+    marginBottom: 5,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 16,
+    marginBottom: 22,
+  },
+  modeCard: {
+    flex: 1,
+    padding: 16,
+    borderRadius: 18,
+    minHeight: 145,
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  homeMode: {
+    backgroundColor: '#DDEFE6',
+  },
+  awayMode: {
+    backgroundColor: '#FBE9D5',
+  },
+  selectedHome: {
+    borderColor: '#287252',
+  },
+  selectedAway: {
+    borderColor: '#C47A22',
+  },
+  pressedMode: {
+    opacity: 0.75,
+  },
+  modeIcon: {
+    fontSize: 27,
+    marginBottom: 12,
+    color: '#245B45',
+  },
+  modeTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#20392F',
+  },
+  modeDescription: {
+    fontSize: 12,
+    color: '#64736D',
+    marginTop: 5,
+  },
+  selectionNotice: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 15,
+    padding: 16,
+    marginBottom: 22,
+    borderWidth: 1,
+    borderColor: '#DDE7E1',
+  },
+  selectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#245B45',
+    marginBottom: 5,
+  },
+  notice: {
+    backgroundColor: '#203F35',
+    padding: 18,
+    borderRadius: 18,
+    marginBottom: 26,
+  },
+  noticeTitle: {
+    fontSize: 16,
+    color: '#FFFFFF',
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+  noticeText: {
+    color: '#D2E1D9',
+    fontSize: 12,
+    lineHeight: 20,
+    marginTop: 4,
+  },
+  listCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 15,
+    padding: 16,
+    marginTop: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E7ECE8',
+  },
+  pressedCard: {
+    opacity: 0.7,
+    backgroundColor: '#EAF0EC',
+  },
+  listIcon: {
+    fontSize: 24,
+    color: '#287252',
+    width: 38,
+  },
+  listInfo: {
+    flex: 1,
+  },
+  arrow: {
+    color: '#73847B',
+    fontSize: 27,
+    marginLeft: 8,
+  },
+  footer: {
+    textAlign: 'center',
+    color: '#93A098',
+    fontSize: 11,
+    marginTop: 28,
+  },
+});
