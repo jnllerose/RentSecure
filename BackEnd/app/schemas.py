@@ -1,0 +1,96 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+EventType = Literal["Intrusion", "Voice SOS", "Device Status"]
+SecurityMode = Literal["Home", "Away"]
+
+
+# ---------- Events ----------
+class EventCreate(BaseModel):
+    type: EventType
+    title: str = Field(min_length=1, max_length=200)
+    details: str = Field(default="", max_length=2000)
+
+
+class EventOut(BaseModel):
+    id: int
+    type: EventType
+    title: str
+    details: str
+    created_at: str
+
+
+# ---------- Contacts ----------
+class ContactBase(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    phone: str = Field(min_length=1, max_length=40)
+
+    @field_validator("name", "phone")
+    @classmethod
+    def strip_value(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def valid_phone(cls, value: str) -> str:
+        # Same rule as the mobile app: 7-15 digits.
+        digits = [c for c in value if c.isdigit()]
+        if not 7 <= len(digits) <= 15:
+            raise ValueError("phone number must contain 7 to 15 digits")
+        return value
+
+
+class ContactCreate(ContactBase):
+    pass
+
+
+class ContactUpdate(ContactBase):
+    pass
+
+
+class ContactOut(BaseModel):
+    id: int
+    name: str
+    phone: str
+
+
+# ---------- Settings ----------
+class SettingsOut(BaseModel):
+    intrusion_alerts: bool
+    voice_sos_alerts: bool
+    device_sounds: bool
+    snapshot_alerts: bool
+    acknowledgment_seconds: int
+
+
+class SettingsUpdate(BaseModel):
+    intrusion_alerts: bool | None = None
+    voice_sos_alerts: bool | None = None
+    device_sounds: bool | None = None
+    snapshot_alerts: bool | None = None
+    acknowledgment_seconds: int | None = Field(default=None, ge=5, le=300)
+
+
+# ---------- Mode ----------
+class ModeOut(BaseModel):
+    mode: SecurityMode | None
+
+
+class ModeUpdate(BaseModel):
+    mode: SecurityMode | None
+
+
+# ---------- Device ----------
+class DeviceStatusOut(BaseModel):
+    status: Literal["Online", "Offline", "Unknown"]
+    last_seen: str | None
+    firmware: str | None
+    mode: SecurityMode | None
+
+
+class HeartbeatIn(BaseModel):
+    firmware: str | None = Field(default=None, max_length=50)
