@@ -1,5 +1,5 @@
-import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -9,48 +9,105 @@ import {
   Text,
   View,
 } from 'react-native';
+import { api, type AppSettings, type DeviceStatus } from '@/lib/api';
+
+type SettingToggleProps = {
+  title: string;
+  description: string;
+  value: boolean;
+  onValueChange: (value: boolean) => void;
+};
+
+function SettingToggle({
+  title,
+  description,
+  value,
+  onValueChange,
+}: SettingToggleProps) {
+  return (
+    <View style={styles.settingRow}>
+      <View style={styles.settingText}>
+        <Text style={styles.settingTitle}>{title}</Text>
+        <Text style={styles.description}>{description}</Text>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        trackColor={{ false: '#D4DDD7', true: '#8CC7A9' }}
+        thumbColor={value ? '#287252' : '#FFFFFF'}
+      />
+    </View>
+  );
+}
 
 export default function SettingsScreen() {
-  const db = useSQLiteContext();
-
   const [intrusionAlerts, setIntrusionAlerts] = useState(true);
   const [voiceSOSAlerts, setVoiceSOSAlerts] = useState(true);
   const [deviceSounds, setDeviceSounds] = useState(true);
   const [snapshotAlerts, setSnapshotAlerts] = useState(true);
   const [acknowledgmentSeconds, setAcknowledgmentSeconds] = useState(30);
+  const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
 
-  const saveSetting = async (key: string, value: string) => {
-    try {
-      await db.execAsync(`
-        CREATE TABLE IF NOT EXISTS app_settings (
-          setting_key TEXT PRIMARY KEY NOT NULL,
-          setting_value TEXT NOT NULL
-        );
-      `);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
 
-      await db.runAsync(
-        `INSERT OR REPLACE INTO app_settings
-         (setting_key, setting_value) VALUES (?, ?)`,
-        [key, value]
-      );
-    } catch (error) {
-      console.error('Failed to save setting:', error);
-      Alert.alert('Error', 'Unable to save this setting.');
-    }
-  };
+      Promise.all([api.getSettings(), api.getDeviceStatus()])
+        .then(([settings, status]) => {
+          if (!active) return;
+          setIntrusionAlerts(settings.intrusion_alerts);
+          setVoiceSOSAlerts(settings.voice_sos_alerts);
+          setDeviceSounds(settings.device_sounds);
+          setSnapshotAlerts(settings.snapshot_alerts);
+          setAcknowledgmentSeconds(settings.acknowledgment_seconds);
+          setDeviceStatus(status);
+        })
+        .catch((error: unknown) => {
+          console.error('Failed to load settings:', error);
+          if (!active) return;
+          Alert.alert(
+            'Unable to load settings',
+            error instanceof Error ? error.message : 'Please try again.'
+          );
+        });
+
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   const updateToggle = async (
-    key: string,
+    key: keyof Pick<
+      AppSettings,
+      'intrusion_alerts' | 'voice_sos_alerts' | 'device_sounds' | 'snapshot_alerts'
+    >,
     value: boolean,
     setter: (value: boolean) => void
   ) => {
-    setter(value);
-    await saveSetting(key, String(value));
+    try {
+      await api.updateSettings({ [key]: value });
+      setter(value);
+    } catch (error) {
+      console.error('Failed to save setting:', error);
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'Unable to save this setting.'
+      );
+    }
   };
 
   const changeAcknowledgment = async (seconds: number) => {
-    setAcknowledgmentSeconds(seconds);
-    await saveSetting('acknowledgment_seconds', String(seconds));
+    try {
+      await api.updateSettings({ acknowledgment_seconds: seconds });
+      setAcknowledgmentSeconds(seconds);
+    } catch (error) {
+      console.error('Failed to save acknowledgment timeout:', error);
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'Unable to save this setting.'
+      );
+    }
   };
 
   const showDeviceInfo = () => {
@@ -58,9 +115,8 @@ export default function SettingsScreen() {
       'Device Information',
       'Device: RentSecure\n' +
         'Hardware: Orange Pi Zero 2W\n' +
-        'Connection: Unknown\n' +
-        'Backend: Not connected\n\n' +
-        'The app cannot confirm the device status yet.'
+        `Connection: ${deviceStatus?.status ?? 'Unknown'}\n\n` +
+        'Device details are shared through the RentSecure backend.'
     );
   };
 
@@ -75,46 +131,33 @@ export default function SettingsScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await db.runAsync('DELETE FROM app_settings');
+              await api.updateSettings({
+                intrusion_alerts: true,
+                voice_sos_alerts: true,
+                device_sounds: true,
+                snapshot_alerts: true,
+                acknowledgment_seconds: 30,
+              });
               setIntrusionAlerts(true);
               setVoiceSOSAlerts(true);
               setDeviceSounds(true);
               setSnapshotAlerts(true);
               setAcknowledgmentSeconds(30);
               Alert.alert('Reset Complete', 'Settings have been reset.');
-            } catch {
-              Alert.alert('Error', 'Could not reset the settings.');
+            } catch (error) {
+              console.error('Failed to reset settings:', error);
+              Alert.alert(
+                'Error',
+                error instanceof Error
+                  ? error.message
+                  : 'Could not reset the settings.'
+              );
             }
           },
         },
       ]
     );
   };
-
-  const SettingToggle = ({
-    title,
-    description,
-    value,
-    onValueChange,
-  }: {
-    title: string;
-    description: string;
-    value: boolean;
-    onValueChange: (value: boolean) => void;
-  }) => (
-    <View style={styles.settingRow}>
-      <View style={styles.settingText}>
-        <Text style={styles.settingTitle}>{title}</Text>
-        <Text style={styles.description}>{description}</Text>
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ false: '#D4DDD7', true: '#8CC7A9' }}
-        thumbColor={value ? '#287252' : '#FFFFFF'}
-      />
-    </View>
-  );
 
   return (
     <ScrollView
@@ -135,7 +178,9 @@ export default function SettingsScreen() {
 
         <View style={styles.statusInfo}>
           <Text style={styles.cardTitle}>RentSecure Device</Text>
-          <Text style={styles.statusUnknown}>Connection: Unknown</Text>
+          <Text style={styles.statusUnknown}>
+            Connection: {deviceStatus?.status ?? 'Unknown'}
+          </Text>
           <Text style={styles.description}>
             Hardware connection has not been configured.
           </Text>
@@ -281,8 +326,8 @@ export default function SettingsScreen() {
       </Text>
 
       <Text style={styles.disclaimer}>
-        Preferences are stored locally and do not yet control the
-        physical security device.
+        Preferences are stored in the shared database for the backend and
+        security device.
       </Text>
     </ScrollView>
   );

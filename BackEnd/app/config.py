@@ -1,4 +1,8 @@
 import os
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+DATABASE_DIR = BACKEND_DIR.parent / "database"
 
 
 def _load_dotenv() -> None:
@@ -19,7 +23,14 @@ _load_dotenv()
 
 
 def database_path() -> str:
-    return os.environ.get("DATABASE_PATH", "rentsecure_backend.db")
+    configured_path = os.environ.get("DATABASE_PATH")
+    if configured_path is None:
+        return str(DATABASE_DIR / "contacts.db")
+
+    path = Path(configured_path)
+    if not path.is_absolute():
+        path = BACKEND_DIR / path
+    return str(path)
 
 
 def device_api_key() -> str:

@@ -4,6 +4,9 @@
 # Dependencies
 node_modules/
 
+# Runtime SQLite data (keep database/schema.sql tracked)
+/database/*.db*
+
 # Expo
 .expo/
 dist/
@@ -43,3 +46,9 @@ yarn-error.*
 # Generated native folders
 /ios
 /android
+__pycache__/
+*.py[cod]
+
+database/*.db
+*.sqlite
+*.sqlite3

@@ -1,0 +1,124 @@
+export type EventType = 'Intrusion' | 'Voice SOS' | 'Device Status';
+export type SecurityMode = 'Home' | 'Away' | null;
+
+export type SecurityEvent = {
+  id: number;
+  type: EventType;
+  title: string;
+  details: string;
+  created_at: string;
+};
+
+export type Contact = {
+  id: number;
+  name: string;
+  phone: string;
+};
+
+export type AppSettings = {
+  intrusion_alerts: boolean;
+  voice_sos_alerts: boolean;
+  device_sounds: boolean;
+  snapshot_alerts: boolean;
+  acknowledgment_seconds: number;
+};
+
+export type DeviceStatus = {
+  status: 'Online' | 'Offline' | 'Unknown';
+  last_seen: string | null;
+  firmware: string | null;
+  mode: SecurityMode;
+};
+
+const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL ?? 'http://10.15.14.125:8000'
+).replace(/\/+$/, '');
+const REQUEST_TIMEOUT_MS = 10_000;
+
+function connectionError(): Error {
+  return new Error(
+    `Could not connect to the RentSecure API at ${API_BASE_URL}. Make sure the backend is running and EXPO_PUBLIC_API_URL points to it. On a physical phone, use your computer's LAN IP instead of localhost.`
+  );
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...options.headers,
+        },
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error(
+          `The RentSecure API at ${API_BASE_URL} did not respond within ${REQUEST_TIMEOUT_MS / 1000} seconds. Check that the backend is running and the API URL is correct.`
+        );
+      }
+      if (error instanceof TypeError) throw connectionError();
+      throw error;
+    }
+
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(
+        `API request failed (${response.status}): ${detail || response.statusText}`
+      );
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export const api = {
+  getEvents: () => request<SecurityEvent[]>('/api/events'),
+  createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>
+    request<SecurityEvent>('/api/events', {
+      method: 'POST',
+      body: JSON.stringify(event),
+    }),
+  clearEvents: () =>
+    request<void>('/api/events', { method: 'DELETE' }),
+  getContacts: () => request<Contact[]>('/api/contacts'),
+  createContact: (contact: Omit<Contact, 'id'>) =>
+    request<Contact>('/api/contacts', {
+      method: 'POST',
+      body: JSON.stringify(contact),
+    }),
+  updateContact: (id: number, contact: Omit<Contact, 'id'>) =>
+    request<Contact>(`/api/contacts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(contact),
+    }),
+  deleteContact: (id: number) =>
+    request<void>(`/api/contacts/${id}`, { method: 'DELETE' }),
+  getSettings: () => request<AppSettings>('/api/settings'),
+  updateSettings: (settings: Partial<AppSettings>) =>
+    request<AppSettings>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  getMode: () => request<{ mode: SecurityMode }>('/api/mode'),
+  updateMode: (mode: SecurityMode) =>
+    request<{ mode: SecurityMode }>('/api/mode', {
+      method: 'PUT',
+      body: JSON.stringify({ mode }),
+    }),
+  getDeviceStatus: () => request<DeviceStatus>('/api/device/status'),
+};

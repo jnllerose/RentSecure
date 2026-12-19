@@ -1,6 +1,6 @@
 
-import * as SQLite from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -12,57 +12,52 @@ import {
   TextInput,
   View,
 } from 'react-native';
-
-type Contact = {
-  id: number;
-  name: string;
-  phone: string;
-};
-
-const dbPromise = SQLite.openDatabaseAsync('rentsecure.db');
+import { api, type Contact } from '@/lib/api';
 
 export default function ContactsScreen() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [search, setSearch] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    initializeDatabase();
+  const loadContacts = useCallback(async () => {
+    setContacts(await api.getContacts());
   }, []);
-
-  async function initializeDatabase() {
-    try {
-      const db = await dbPromise;
-
-      await db.execAsync(`
-        CREATE TABLE IF NOT EXISTS emergency_contacts (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL,
-          phone TEXT NOT NULL
-        );
-      `);
-
-      await loadContacts();
-    } catch (error) {
-      console.error(error);
-      Alert.alert('Database Error', 'Could not load emergency contacts.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function loadContacts() {
-    const db = await dbPromise;
-
-    const rows = await db.getAllAsync<Contact>(
-      'SELECT id, name, phone FROM emergency_contacts ORDER BY id ASC'
+  const visibleContacts = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    if (!query) return contacts;
+    return contacts.filter(
+      (contact) =>
+        contact.name.toLocaleLowerCase().includes(query) ||
+        contact.phone.toLocaleLowerCase().includes(query)
     );
+  }, [contacts, search]);
 
-    setContacts(rows);
-  }
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      loadContacts()
+        .catch((error: unknown) => {
+          console.error('Failed to load emergency contacts:', error);
+          Alert.alert(
+            'Unable to load contacts',
+            error instanceof Error
+              ? error.message
+              : 'Could not load emergency contacts.'
+          );
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+
+      return () => {
+        active = false;
+      };
+    }, [loadContacts])
+  );
 
   function clearForm() {
     setName('');
@@ -90,8 +85,6 @@ export default function ContactsScreen() {
     setSaving(true);
 
     try {
-      const db = await dbPromise;
-
       if (editingId === null) {
         if (contacts.length >= 5) {
           Alert.alert(
@@ -101,26 +94,23 @@ export default function ContactsScreen() {
           return;
         }
 
-        await db.runAsync(
-          'INSERT INTO emergency_contacts (name, phone) VALUES (?, ?)',
-          cleanName,
-          cleanPhone
-        );
+        await api.createContact({ name: cleanName, phone: cleanPhone });
       } else {
-        await db.runAsync(
-          'UPDATE emergency_contacts SET name = ?, phone = ? WHERE id = ?',
-          cleanName,
-          cleanPhone,
-          editingId
-        );
+        await api.updateContact(editingId, {
+          name: cleanName,
+          phone: cleanPhone,
+        });
       }
 
       await loadContacts();
       clearForm();
-      Alert.alert('Success', 'Contact saved on this phone.');
+      Alert.alert('Success', 'Contact saved to the shared database.');
     } catch (error) {
       console.error(error);
-      Alert.alert('Error', 'Could not save the contact.');
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'Could not save the contact.'
+      );
     } finally {
       setSaving(false);
     }
@@ -143,12 +133,7 @@ export default function ContactsScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              const db = await dbPromise;
-
-              await db.runAsync(
-                'DELETE FROM emergency_contacts WHERE id = ?',
-                contact.id
-              );
+              await api.deleteContact(contact.id);
 
               if (editingId === contact.id) {
                 clearForm();
@@ -157,7 +142,12 @@ export default function ContactsScreen() {
               await loadContacts();
             } catch (error) {
               console.error(error);
-              Alert.alert('Error', 'Could not delete the contact.');
+              Alert.alert(
+                'Error',
+                error instanceof Error
+                  ? error.message
+                  : 'Could not delete the contact.'
+              );
             }
           },
         },
@@ -192,7 +182,7 @@ export default function ContactsScreen() {
             />
           </View>
           <Text style={styles.infoText}>
-            Contacts are currently stored locally on this phone.
+            Contacts are shared with the security device backend.
           </Text>
         </View>
 
@@ -247,6 +237,15 @@ export default function ContactsScreen() {
         </View>
 
         <Text style={styles.sectionTitle}>Saved Contacts</Text>
+        <TextInput
+          style={styles.input}
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search by name or phone number"
+          placeholderTextColor="#94A39B"
+          autoCapitalize="none"
+          accessibilityLabel="Search contacts by name or phone number"
+        />
 
         {!loading && contacts.length === 0 && (
           <View style={styles.emptyCard}>
@@ -258,7 +257,16 @@ export default function ContactsScreen() {
           </View>
         )}
 
-        {contacts.map((contact, index) => (
+        {!loading && contacts.length > 0 && visibleContacts.length === 0 && (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>No matching contacts</Text>
+            <Text style={styles.emptyText}>
+              Try a different name or phone number.
+            </Text>
+          </View>
+        )}
+
+        {visibleContacts.map((contact) => (
           <View key={contact.id} style={styles.contactCard}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
@@ -269,9 +277,6 @@ export default function ContactsScreen() {
             <View style={styles.contactDetails}>
               <Text style={styles.contactName}>{contact.name}</Text>
               <Text style={styles.contactPhone}>{contact.phone}</Text>
-              <Text style={styles.contactNumber}>
-                Emergency Contact {index + 1}
-              </Text>
             </View>
 
             <View style={styles.actions}>
@@ -289,9 +294,9 @@ export default function ContactsScreen() {
         <View style={styles.warningCard}>
           <Text style={styles.warningTitle}>Important</Text>
           <Text style={styles.warningText}>
-            Saving contacts here does not send them to the Orange Pi device.
-            Backend synchronization and GSM alert configuration are still
-            needed before these contacts can receive RentSecure alerts.
+            Contacts are stored centrally and available to the Orange Pi
+            backend. GSM alert delivery still needs to be configured before
+            contacts can receive RentSecure alerts.
           </Text>
         </View>
 
@@ -490,11 +495,6 @@ const styles = StyleSheet.create({
     color: '#64736D',
     fontSize: 12,
     marginTop: 4,
-  },
-  contactNumber: {
-    color: '#287252',
-    fontSize: 10,
-    marginTop: 5,
   },
   actions: {
     gap: 12,

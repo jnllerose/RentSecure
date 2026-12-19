@@ -3,5 +3,8 @@
     "source.fixAll": "explicit",
     "source.organizeImports": "explicit",
     "source.sortMembers": "explicit"
-  }
+  },
+  "python.terminal.useEnvFile": true,
+  "embedroid.sdkPath": "ANDROID_HOME/ANDROID_SDK_ROOT",
+  "embedroid.verboseLogging": true
 }

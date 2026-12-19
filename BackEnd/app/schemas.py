@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -37,6 +38,8 @@ class ContactBase(BaseModel):
     @field_validator("phone")
     @classmethod
     def valid_phone(cls, value: str) -> str:
+        if not re.fullmatch(r"\+?[0-9 ().-]+", value):
+            raise ValueError("phone number contains invalid characters")
         # Same rule as the mobile app: 7-15 digits.
         digits = [c for c in value if c.isdigit()]
         if not 7 <= len(digits) <= 15:

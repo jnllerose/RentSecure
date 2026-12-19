@@ -1,17 +1,57 @@
 
-import { useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-
-type SecurityMode = 'Home' | 'Away' | null;
+import { api, type DeviceStatus, type SecurityMode } from '@/lib/api';
 
 export default function HomeScreen() {
   const [selectedMode, setSelectedMode] = useState<SecurityMode>(null);
+  const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      const [mode, status] = await Promise.all([
+        api.getMode(),
+        api.getDeviceStatus(),
+      ]);
+      setSelectedMode(mode.mode);
+      setDeviceStatus(status);
+      setApiError(null);
+    } catch (error) {
+      console.error('Failed to load dashboard:', error);
+      setApiError(
+        error instanceof Error ? error.message : 'Unable to reach the server.'
+      );
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadDashboard();
+    }, [loadDashboard])
+  );
+
+  async function selectMode(mode: Exclude<SecurityMode, null>) {
+    try {
+      const result = await api.updateMode(mode);
+      setSelectedMode(result.mode);
+      setApiError(null);
+    } catch (error) {
+      console.error('Failed to update security mode:', error);
+      Alert.alert(
+        'Unable to update mode',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    }
+  }
 
   return (
     <ScrollView
@@ -36,19 +76,28 @@ export default function HomeScreen() {
           <View style={styles.statusInfo}>
             <Text style={styles.cardTitle}>Security device</Text>
             <Text style={styles.muted}>
-              Waiting for device connection
+              {deviceStatus?.last_seen
+                ? `Last seen ${new Date(deviceStatus.last_seen).toLocaleString()}`
+                : 'Waiting for device connection'}
             </Text>
           </View>
 
-          <Text style={styles.unknown}>Unknown</Text>
+          <Text style={styles.unknown}>
+            {deviceStatus?.status ?? 'Unknown'}
+          </Text>
         </View>
 
         <View style={styles.divider} />
 
         <Text style={styles.muted}>
-          Device status will appear here when connected.
+          {deviceStatus?.firmware
+            ? `Firmware ${deviceStatus.firmware}`
+            : 'Device status will appear here when connected.'}
         </Text>
       </View>
+      {apiError !== null && (
+        <Text style={styles.errorText}>{apiError}</Text>
+      )}
 
       {/* Security Mode */}
       <Text style={styles.heading}>Security Mode</Text>
@@ -64,7 +113,7 @@ export default function HomeScreen() {
             selectedMode === 'Home' && styles.selectedHome,
             pressed && styles.pressedMode,
           ]}
-          onPress={() => setSelectedMode('Home')}
+          onPress={() => void selectMode('Home')}
           accessibilityRole="button"
           accessibilityLabel="Select Home Mode"
           accessibilityState={{ selected: selectedMode === 'Home' }}
@@ -83,7 +132,7 @@ export default function HomeScreen() {
             selectedMode === 'Away' && styles.selectedAway,
             pressed && styles.pressedMode,
           ]}
-          onPress={() => setSelectedMode('Away')}
+          onPress={() => void selectMode('Away')}
           accessibilityRole="button"
           accessibilityLabel="Select Away Mode"
           accessibilityState={{ selected: selectedMode === 'Away' }}
@@ -104,8 +153,8 @@ export default function HomeScreen() {
             {selectedMode} Mode Selected
           </Text>
           <Text style={styles.muted}>
-            This is a local selection only. Your security device has
-            not been configured to change modes yet.
+            This mode is saved to the shared database and will be read
+            by the security device.
           </Text>
         </View>
       )}
@@ -114,9 +163,7 @@ export default function HomeScreen() {
       <View style={styles.notice}>
         <Text style={styles.noticeTitle}>Stay protected</Text>
         <Text style={styles.noticeText}>
-          "Stay alert" "Stay vigilant"
-          "Watch your back" "Keep your eyes open".
-          -by sir Arlene
+          {'"Stay alert" "Stay vigilant" "Watch your back" "Keep your eyes open". -by sir Arlene'}
         </Text>
       </View>
     </ScrollView>
@@ -211,6 +258,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     fontSize: 11,
     fontWeight: '700',
+  },
+  errorText: {
+    color: '#A33F3F',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 20,
   },
   divider: {
     height: 1,

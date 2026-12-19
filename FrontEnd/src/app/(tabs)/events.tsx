@@ -1,7 +1,6 @@
 
 import { useFocusEffect } from 'expo-router';
-import * as SQLite from 'expo-sqlite';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,20 +10,9 @@ import {
   Text,
   View,
 } from 'react-native';
-
-type EventType = 'Intrusion' | 'Voice SOS' | 'Device Status';
-
-type SecurityEvent = {
-  id: number;
-  type: EventType;
-  title: string;
-  details: string;
-  created_at: string;
-};
+import { api, type EventType, type SecurityEvent } from '@/lib/api';
 
 type FilterType = 'All' | EventType;
-
-const dbPromise = SQLite.openDatabaseAsync('rentsecure.db');
 
 const filters: FilterType[] = [
   'All',
@@ -41,37 +29,17 @@ export default function EventsScreen() {
 
   const loadEvents = useCallback(async () => {
     try {
-      const db = await dbPromise;
-
-      await db.execAsync(`
-        CREATE TABLE IF NOT EXISTS security_events (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          type TEXT NOT NULL,
-          title TEXT NOT NULL,
-          details TEXT NOT NULL,
-          created_at TEXT NOT NULL
-        );
-      `);
-
-      const results = await db.getAllAsync<SecurityEvent>(
-        'SELECT * FROM security_events ORDER BY id DESC'
-      );
-
-      setEvents(results);
+      setEvents(await api.getEvents());
     } catch (error) {
       console.error('Failed to load security events:', error);
       Alert.alert(
         'Unable to load events',
-        'Please close and reopen Event History.'
+        error instanceof Error ? error.message : 'Please try again.'
       );
     } finally {
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadEvents();
-  }, [loadEvents]);
 
   useFocusEffect(
     useCallback(() => {
@@ -85,8 +53,6 @@ export default function EventsScreen() {
     setSaving(true);
 
     try {
-      const db = await dbPromise;
-
       const examples: Record<
         EventType,
         { title: string; details: string }
@@ -110,22 +76,24 @@ export default function EventsScreen() {
 
       const example = examples[type];
 
-      await db.runAsync(
-        `INSERT INTO security_events
-          (type, title, details, created_at)
-         VALUES (?, ?, ?, ?)`,
+      await api.createEvent({
         type,
-        example.title,
-        example.details,
-        new Date().toISOString()
-      );
+        title: example.title,
+        details: example.details,
+      });
 
       await loadEvents();
 
-      Alert.alert('Test event saved', 'The event was saved locally.');
+      Alert.alert(
+        'Test event saved',
+        'The event was saved to the shared database.'
+      );
     } catch (error) {
       console.error('Failed to save event:', error);
-      Alert.alert('Error', 'Could not save the test event.');
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'Could not save the test event.'
+      );
     } finally {
       setSaving(false);
     }
@@ -134,7 +102,7 @@ export default function EventsScreen() {
   function clearHistory() {
     Alert.alert(
       'Clear Event History?',
-      'This permanently deletes all locally saved events.',
+      'This permanently deletes all events saved for this app.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -142,12 +110,16 @@ export default function EventsScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              const db = await dbPromise;
-              await db.runAsync('DELETE FROM security_events');
+              await api.clearEvents();
               await loadEvents();
             } catch (error) {
               console.error('Failed to clear events:', error);
-              Alert.alert('Error', 'Could not clear event history.');
+              Alert.alert(
+                'Error',
+                error instanceof Error
+                  ? error.message
+                  : 'Could not clear event history.'
+              );
             }
           },
         },
@@ -211,7 +183,7 @@ export default function EventsScreen() {
         <View style={styles.infoCard}>
           <Text style={styles.infoTitle}>Your security timeline</Text>
           <Text style={styles.infoText}>
-            Events created here are saved on this phone.
+            Events from this app and the security device are shown here.
           </Text>
         </View>
 
@@ -313,7 +285,7 @@ export default function EventsScreen() {
         <View style={styles.testSection}>
           <Text style={styles.sectionTitle}>Test Event History</Text>
           <Text style={styles.testDescription}>
-            Add sample events to check local saving and filtering.
+            Add sample events to check server saving and filtering.
             These are test records, not real sensor detections.
           </Text>
 
@@ -337,7 +309,7 @@ export default function EventsScreen() {
         </View>
 
         <Text style={styles.footer}>
-          RentSecure • Local event records
+          RentSecure • Shared event records
         </Text>
       </ScrollView>
     </View>

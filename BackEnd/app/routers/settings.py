@@ -7,7 +7,7 @@ from ..schemas import SettingsOut, SettingsUpdate
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
-# Keys match what the mobile app already writes to its local app_settings table.
+# Keys stored in the shared DATABASE app_settings table.
 DEFAULTS: dict[str, str] = {
     "intrusion_alerts": "true",
     "voice_sos_alerts": "true",

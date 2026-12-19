@@ -5,7 +5,6 @@ import {
   Stack,
   ThemeProvider,
 } from 'expo-router';
-import { SQLiteProvider } from 'expo-sqlite';
 import { useColorScheme } from 'react-native';
 
 export default function RootLayout() {
@@ -15,14 +14,12 @@ export default function RootLayout() {
     <ThemeProvider
       value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}
     >
-      <SQLiteProvider databaseName="rentsecure.db">
-        <Stack>
-          <Stack.Screen
-            name="(tabs)"
-            options={{ headerShown: false }}
-          />
-        </Stack>
-      </SQLiteProvider>
+      <Stack>
+        <Stack.Screen
+          name="(tabs)"
+          options={{ headerShown: false }}
+        />
+      </Stack>
     </ThemeProvider>
   );
 }
