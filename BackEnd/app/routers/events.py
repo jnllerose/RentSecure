@@ -1,10 +1,11 @@
-import sqlite3
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db, get_service_user_id
+from ..models import BroadcastEvent
 from ..schemas import EventCreate, EventOut, EventType
 
 router = APIRouter(
@@ -18,101 +19,87 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def insert_event(db: sqlite3.Connection, payload: EventCreate) -> EventOut:
-    cursor = db.execute(
-        """INSERT INTO broadcasts_events
-           (user_id, server_name, event_type, title, event_details, timestamp)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (
-            get_service_user_id(db),
-            "RentSecure API",
-            payload.type,
-            payload.title,
-            payload.details,
-            utc_now(),
-        ),
+def _to_out(event: BroadcastEvent) -> EventOut:
+    return EventOut(
+        id=event.event_id,
+        type=event.event_type,
+        title=event.title or event.event_type,
+        details=event.event_details or "",
+        created_at=event.timestamp,
     )
+
+
+def insert_event(db: Session, payload: EventCreate) -> EventOut:
+    event = BroadcastEvent(
+        user_id=get_service_user_id(db),
+        server_name="RentSecure API",
+        event_type=payload.type,
+        title=payload.title,
+        event_details=payload.details,
+        timestamp=utc_now(),
+    )
+    db.add(event)
     db.commit()
-    row = db.execute(
-        """SELECT event_id AS id, event_type AS type,
-                  COALESCE(NULLIF(title, ''), event_type) AS title,
-                  COALESCE(event_details, '') AS details, timestamp AS created_at
-           FROM broadcasts_events WHERE event_id = ?""",
-        (cursor.lastrowid,),
-    ).fetchone()
-    return EventOut(**dict(row))
+    db.refresh(event)
+    return _to_out(event)
 
 
 @router.get("", response_model=list[EventOut])
 def list_events(
     type: EventType | None = None,
     limit: int = Query(default=200, ge=1, le=1000),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
-    user_id = get_service_user_id(db)
+    query = db.query(BroadcastEvent).filter(
+        BroadcastEvent.user_id == get_service_user_id(db)
+    )
     if type:
-        rows = db.execute(
-            """SELECT event_id AS id, event_type AS type,
-                      COALESCE(NULLIF(title, ''), event_type) AS title,
-                      COALESCE(event_details, '') AS details,
-                      timestamp AS created_at
-               FROM broadcasts_events
-               WHERE user_id = ? AND event_type = ?
-               ORDER BY event_id DESC LIMIT ?""",
-            (user_id, type, limit),
-        ).fetchall()
-    else:
-        rows = db.execute(
-            """SELECT event_id AS id, event_type AS type,
-                      COALESCE(NULLIF(title, ''), event_type) AS title,
-                      COALESCE(event_details, '') AS details,
-                      timestamp AS created_at
-               FROM broadcasts_events
-               WHERE user_id = ?
-               ORDER BY event_id DESC LIMIT ?""",
-            (user_id, limit),
-        ).fetchall()
-    return [EventOut(**dict(row)) for row in rows]
+        query = query.filter(BroadcastEvent.event_type == type)
+    rows = query.order_by(BroadcastEvent.event_id.desc()).limit(limit).all()
+    return [_to_out(r) for r in rows]
 
 
 @router.post("", response_model=EventOut, status_code=status.HTTP_201_CREATED)
-def create_event(payload: EventCreate, db: sqlite3.Connection = Depends(get_db)):
+def create_event(payload: EventCreate, db: Session = Depends(get_db)):
     return insert_event(db, payload)
 
 
 @router.get("/{event_id}", response_model=EventOut)
-def get_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
-    row = db.execute(
-        """SELECT event_id AS id, event_type AS type,
-                  COALESCE(NULLIF(title, ''), event_type) AS title,
-                  COALESCE(event_details, '') AS details,
-                  timestamp AS created_at
-           FROM broadcasts_events
-           WHERE event_id = ? AND user_id = ?""",
-        (event_id, get_service_user_id(db)),
-    ).fetchone()
-    if row is None:
+def get_event(event_id: int, db: Session = Depends(get_db)):
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == get_service_user_id(db),
+        )
+        .first()
+    )
+    if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
-    return EventOut(**dict(row))
+    return _to_out(event)
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
-    cursor = db.execute(
-        "DELETE FROM broadcasts_events WHERE event_id = ? AND user_id = ?",
-        (event_id, get_service_user_id(db)),
+def delete_event(event_id: int, db: Session = Depends(get_db)):
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == get_service_user_id(db),
+        )
+        .first()
     )
-    db.commit()
-    if cursor.rowcount == 0:
+    if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
+    db.delete(event)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
-def clear_events(db: sqlite3.Connection = Depends(get_db)):
-    db.execute(
-        "DELETE FROM broadcasts_events WHERE user_id = ?",
-        (get_service_user_id(db),),
-    )
+def clear_events(db: Session = Depends(get_db)):
+    db.query(BroadcastEvent).filter(
+        BroadcastEvent.user_id == get_service_user_id(db)
+    ).delete()
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

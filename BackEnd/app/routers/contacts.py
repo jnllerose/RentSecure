@@ -1,9 +1,11 @@
-import sqlite3
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
+from ..models import Contact
 from ..schemas import ContactCreate, ContactOut, ContactUpdate
 
 router = APIRouter(
@@ -15,122 +17,87 @@ router = APIRouter(
 MAX_CONTACTS = 5  # same limit enforced by the mobile app
 
 
-@router.get("", response_model=list[ContactOut])
-def list_contacts(
-    q: str | None = Query(default=None, max_length=100),
-    db: sqlite3.Connection = Depends(get_db),
-):
-    search = q.strip() if q else ""
-    if search:
-        term = f"%{search}%"
-        rows = db.execute(
-            """SELECT id, full_name AS name, contact_number AS phone
-               FROM contacts
-               WHERE full_name LIKE ? COLLATE NOCASE
-                  OR contact_number LIKE ? COLLATE NOCASE
-               ORDER BY id ASC""",
-            (term, term),
-        ).fetchall()
-    else:
-        rows = db.execute(
-            """SELECT id, full_name AS name, contact_number AS phone
-               FROM contacts ORDER BY id ASC"""
-        ).fetchall()
-    return [ContactOut(**dict(row)) for row in rows]
-
-
 def _phone_key(phone: str) -> str:
-    return "".join(character for character in phone if character.isdigit())
+    return "".join(c for c in phone if c.isdigit())
 
 
 def _ensure_not_duplicate(
-    db: sqlite3.Connection,
-    name: str,
-    phone: str,
-    exclude_id: int | None = None,
+    db: Session, name: str, phone: str, exclude_id: int | None = None
 ) -> None:
-    rows = db.execute(
-        "SELECT id, full_name, contact_number FROM contacts"
-    ).fetchall()
-    normalized_name = name.casefold()
+    normalized_name = name.strip().casefold()
     normalized_phone = _phone_key(phone)
-    if any(
-        row["id"] != exclude_id
-        and row["full_name"].strip().casefold() == normalized_name
-        and _phone_key(row["contact_number"]) == normalized_phone
-        for row in rows
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="A contact with this name and number already exists.",
+    for row in db.query(Contact).all():
+        if (
+            row.id != exclude_id
+            and row.full_name.strip().casefold() == normalized_name
+            and _phone_key(row.contact_number) == normalized_phone
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="A contact with this name and number already exists.",
+            )
+
+
+@router.get("", response_model=list[ContactOut])
+def list_contacts(
+    q: str | None = Query(default=None, max_length=100),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Contact)
+    search = q.strip() if q else ""
+    if search:
+        term = f"%{search}%"
+        query = query.filter(
+            Contact.full_name.ilike(term) | Contact.contact_number.ilike(term)
         )
+    rows = query.order_by(Contact.id.asc()).all()
+    return [ContactOut(id=r.id, name=r.full_name, phone=r.contact_number) for r in rows]
 
 
 @router.post("", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
-def create_contact(payload: ContactCreate, db: sqlite3.Connection = Depends(get_db)):
-    db.execute("BEGIN IMMEDIATE")
+def create_contact(payload: ContactCreate, db: Session = Depends(get_db)):
     _ensure_not_duplicate(db, payload.name, payload.phone)
-    count = db.execute(
-        "SELECT COUNT(*) FROM contacts"
-    ).fetchone()[0]
-    if count >= MAX_CONTACTS:
+    if db.query(Contact).count() >= MAX_CONTACTS:
         raise HTTPException(
             status_code=409,
             detail=f"You can save up to {MAX_CONTACTS} emergency contacts.",
         )
-    cursor = db.execute(
-        """INSERT INTO contacts (full_name, contact_number)
-           VALUES (?, ?)""",
-        (payload.name, payload.phone),
-    )
+    contact = Contact(full_name=payload.name, contact_number=payload.phone)
+    db.add(contact)
     db.commit()
-    return ContactOut(id=cursor.lastrowid, name=payload.name, phone=payload.phone)
+    db.refresh(contact)
+    return ContactOut(id=contact.id, name=contact.full_name, phone=contact.contact_number)
 
 
 @router.get("/{contact_id}", response_model=ContactOut)
-def get_contact(contact_id: int, db: sqlite3.Connection = Depends(get_db)):
-    row = db.execute(
-        """SELECT id, full_name AS name, contact_number AS phone
-           FROM contacts WHERE id = ?""",
-        (contact_id,),
-    ).fetchone()
-    if row is None:
+def get_contact(contact_id: int, db: Session = Depends(get_db)):
+    contact = db.get(Contact, contact_id)
+    if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
-    return ContactOut(**dict(row))
+    return ContactOut(id=contact.id, name=contact.full_name, phone=contact.contact_number)
 
 
 @router.put("/{contact_id}", response_model=ContactOut)
 def update_contact(
-    contact_id: int,
-    payload: ContactUpdate,
-    db: sqlite3.Connection = Depends(get_db),
+    contact_id: int, payload: ContactUpdate, db: Session = Depends(get_db)
 ):
-    db.execute("BEGIN IMMEDIATE")
-    existing = db.execute(
-        "SELECT 1 FROM contacts WHERE id = ?", (contact_id,)
-    ).fetchone()
-    if existing is None:
+    contact = db.get(Contact, contact_id)
+    if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
     _ensure_not_duplicate(db, payload.name, payload.phone, exclude_id=contact_id)
-    cursor = db.execute(
-        """UPDATE contacts
-           SET full_name = ?, contact_number = ?, updated_at = CURRENT_TIMESTAMP
-           WHERE id = ?""",
-        (payload.name, payload.phone, contact_id),
-    )
+    contact.full_name = payload.name
+    contact.contact_number = payload.phone
+    contact.updated_at = datetime.now(timezone.utc).isoformat()
     db.commit()
-    if cursor.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Contact not found")
-    return ContactOut(id=contact_id, name=payload.name, phone=payload.phone)
+    db.refresh(contact)
+    return ContactOut(id=contact.id, name=contact.full_name, phone=contact.contact_number)
 
 
 @router.delete("/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_contact(contact_id: int, db: sqlite3.Connection = Depends(get_db)):
-    cursor = db.execute(
-        "DELETE FROM contacts WHERE id = ?",
-        (contact_id,),
-    )
-    db.commit()
-    if cursor.rowcount == 0:
+def delete_contact(contact_id: int, db: Session = Depends(get_db)):
+    contact = db.get(Contact, contact_id)
+    if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
+    db.delete(contact)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

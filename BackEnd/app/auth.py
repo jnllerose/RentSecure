@@ -1,14 +1,15 @@
 """Password hashing (argon2) and JWT auth for the RentSecure API."""
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from argon2 import PasswordHasher
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
 
 from . import config
 from .database import get_db
+from .models import User
 
 _ph = PasswordHasher()
 _bearer = HTTPBearer(auto_error=False)
@@ -37,7 +38,7 @@ def create_access_token(user_id: int) -> str:
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Session = Depends(get_db),
 ) -> dict:
     """FastAPI dependency: require a valid Bearer token and return the user row."""
     if credentials is None or credentials.scheme.lower() != "bearer":
@@ -55,17 +56,14 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
         )
-    row = db.execute(
-        "SELECT user_id, full_name, phone_no FROM users WHERE user_id = ?",
-        (user_id,),
-    ).fetchone()
-    if row is None:
+    user = db.get(User, user_id)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
         )
     return {
-        "user_id": row["user_id"],
-        "full_name": row["full_name"],
-        "phone_no": row["phone_no"],
+        "user_id": user.user_id,
+        "full_name": user.full_name,
+        "phone_no": user.phone_no,
     }

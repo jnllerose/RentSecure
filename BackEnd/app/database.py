@@ -1,147 +1,88 @@
-import sqlite3
-import hashlib
+"""SQLAlchemy engine/session setup and database initialization."""
 import secrets
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import config
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
-DATABASE_SCHEMA = (
-    Path(__file__).resolve().parents[2] / "database" / "schema.sql"
-)
+from . import config
+from .models import Base, DeviceState, User
+
 SERVICE_PHONE = "__rentsecure_api__"
 
+_engine = None
+_SessionLocal = None
 
-def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(config.database_path(), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+
+def _get_engine():
+    global _engine
+    if _engine is None:
+        url = config.database_url()
+        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+        _engine = create_engine(url, connect_args=connect_args, future=True)
+    return _engine
+
+
+def _get_session_local():
+    global _SessionLocal
+    if _SessionLocal is None:
+        _SessionLocal = sessionmaker(
+            bind=_get_engine(), autoflush=False, autocommit=False
+        )
+    return _SessionLocal
 
 
 def init_db() -> None:
-    Path(config.database_path()).parent.mkdir(parents=True, exist_ok=True)
-    conn = connect()
-    try:
-        conn.executescript(DATABASE_SCHEMA.read_text(encoding="utf-8"))
-        service_user_id = _ensure_service_user(conn)
-        conn.commit()
-        _import_legacy_contacts(conn, service_user_id)
-        columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(broadcasts_events)")
-        }
-        if "title" not in columns:
-            conn.execute(
-                "ALTER TABLE broadcasts_events "
-                "ADD COLUMN title TEXT NOT NULL DEFAULT ''"
-            )
-        conn.commit()
-    finally:
-        conn.close()
+    if config.database_url().startswith("sqlite"):
+        Path(config.database_path()).parent.mkdir(parents=True, exist_ok=True)
+    Base.metadata.create_all(_get_engine())
+    with _get_session_local()() as db:
+        _ensure_service_user(db)
+        _ensure_device_state(db)
+        db.commit()
 
 
-def _import_legacy_contacts(
-    db: sqlite3.Connection, service_user_id: int
-) -> None:
-    columns = {
-        row["name"] for row in db.execute("PRAGMA table_info(emergency_contacts)")
-    }
-    if not columns:
-        return
-
-    migration = "emergency_contacts_to_contacts"
-    applied = db.execute(
-        "SELECT 1 FROM database_migrations WHERE migration_name = ?",
-        (migration,),
-    ).fetchone()
-    if applied is not None:
-        return
-
-    name_column = next(
-        (column for column in ("contact_name", "full_name", "name") if column in columns),
-        None,
+def _ensure_service_user(db: Session) -> int:
+    user = db.query(User).filter(User.phone_no == SERVICE_PHONE).first()
+    if user is not None:
+        return user.user_id
+    # Internal service user is never logged in via the API; store an opaque secret.
+    user = User(
+        full_name="RentSecure API",
+        phone_no=SERVICE_PHONE,
+        password=secrets.token_urlsafe(32),
     )
-    phone_column = next(
-        (
-            column
-            for column in ("phone_number", "contact_number", "phone")
-            if column in columns
-        ),
-        None,
-    )
-    if name_column is None or phone_column is None:
-        raise RuntimeError(
-            "Cannot import emergency_contacts: expected name and phone columns"
-        )
-
-    id_column = next(
-        (column for column in ("contact_id", "id") if column in columns), None
-    )
-    id_expression = id_column if id_column is not None else "NULL"
-    created_expression = (
-        "created_at" if "created_at" in columns else "CURRENT_TIMESTAMP"
-    )
-    updated_expression = "updated_at" if "updated_at" in columns else "NULL"
-    conditions = [
-        f"{name_column} IS NOT NULL",
-        f"trim({name_column}) != ''",
-        f"{phone_column} IS NOT NULL",
-        f"trim({phone_column}) != ''",
-    ]
-    parameters: tuple[int, ...] = ()
-    if "user_id" in columns:
-        conditions.append("user_id = ?")
-        parameters = (service_user_id,)
-
-    db.execute(
-        f"""INSERT OR IGNORE INTO contacts
-                (id, full_name, contact_number, created_at, updated_at)
-            SELECT {id_expression}, {name_column}, {phone_column},
-                   {created_expression}, {updated_expression}
-            FROM emergency_contacts
-            WHERE {" AND ".join(conditions)}""",
-        parameters,
-    )
-    db.execute(
-        "INSERT INTO database_migrations (migration_name) VALUES (?)",
-        (migration,),
-    )
+    db.add(user)
+    db.flush()
+    return user.user_id
 
 
-def _ensure_service_user(db: sqlite3.Connection) -> int:
-    service_user = db.execute(
-        "SELECT user_id FROM users WHERE phone_no = ?", (SERVICE_PHONE,)
-    ).fetchone()
-    if service_user is not None:
-        return service_user["user_id"]
-
-    raw_password = secrets.token_urlsafe(32)
-    salt = secrets.token_hex(8)
-    password_hash = hashlib.pbkdf2_hmac(
-        "sha256", raw_password.encode(), salt.encode(), 100_000
-    ).hex()
-    cursor = db.execute(
-        "INSERT INTO users (full_name, phone_no, password) VALUES (?, ?, ?)",
-        ("RentSecure API", SERVICE_PHONE, f"{salt}${password_hash}"),
-    )
-    return cursor.lastrowid
+def _ensure_device_state(db: Session) -> None:
+    if db.get(DeviceState, 1) is None:
+        db.add(DeviceState(id=1))
 
 
-def get_service_user_id(db: sqlite3.Connection) -> int:
-    row = db.execute(
-        "SELECT user_id FROM users WHERE phone_no = ?", (SERVICE_PHONE,)
-    ).fetchone()
-    if row is None:
+def get_service_user_id(db: Session) -> int:
+    user = db.query(User).filter(User.phone_no == SERVICE_PHONE).first()
+    if user is None:
         raise RuntimeError("RentSecure API database user has not been initialized")
-    return row["user_id"]
+    return user.user_id
 
 
-def get_db() -> Iterator[sqlite3.Connection]:
-    """FastAPI dependency: one connection per request."""
-    conn = connect()
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency: one SQLAlchemy session per request."""
+    db = _get_session_local()()
     try:
-        yield conn
+        yield db
     finally:
-        conn.close()
+        db.close()
+
+
+def reset_db() -> None:
+    """Dispose and clear the cached engine/session (used by tests to switch DBs)."""
+    global _engine, _SessionLocal
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _SessionLocal = None

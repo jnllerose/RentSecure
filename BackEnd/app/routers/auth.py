@@ -1,9 +1,9 @@
-import sqlite3
-
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
+from ..models import User
 from ..schemas import TokenOut, UserLogin, UserRegister
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -14,31 +14,31 @@ def _normalize_phone(phone: str) -> str:
 
 
 @router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
-def register(payload: UserRegister, db: sqlite3.Connection = Depends(get_db)):
+def register(payload: UserRegister, db: Session = Depends(get_db)):
     phone = _normalize_phone(payload.phone)
-    existing = db.execute("SELECT 1 FROM users WHERE phone_no = ?", (phone,)).fetchone()
-    if existing is not None:
+    if db.query(User).filter(User.phone_no == phone).first() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Phone number already registered",
         )
-    cursor = db.execute(
-        "INSERT INTO users (full_name, phone_no, password) VALUES (?, ?, ?)",
-        (payload.full_name, phone, auth.hash_password(payload.password)),
+    user = User(
+        full_name=payload.full_name,
+        phone_no=phone,
+        password=auth.hash_password(payload.password),
     )
+    db.add(user)
     db.commit()
-    return TokenOut(access_token=auth.create_access_token(cursor.lastrowid))
+    db.refresh(user)
+    return TokenOut(access_token=auth.create_access_token(user.user_id))
 
 
 @router.post("/login", response_model=TokenOut)
-def login(payload: UserLogin, db: sqlite3.Connection = Depends(get_db)):
+def login(payload: UserLogin, db: Session = Depends(get_db)):
     phone = _normalize_phone(payload.phone)
-    row = db.execute(
-        "SELECT user_id, password FROM users WHERE phone_no = ?", (phone,)
-    ).fetchone()
-    if row is None or not auth.verify_password(payload.password, row["password"]):
+    user = db.query(User).filter(User.phone_no == phone).first()
+    if user is None or not auth.verify_password(payload.password, user.password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid phone number or password",
         )
-    return TokenOut(access_token=auth.create_access_token(row["user_id"]))
+    return TokenOut(access_token=auth.create_access_token(user.user_id))

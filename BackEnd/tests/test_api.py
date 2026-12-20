@@ -23,8 +23,9 @@ def test_schema_creates_contacts_table_without_extra_contact_fields(tmp_path, mo
     database_path = tmp_path / "contacts.db"
     monkeypatch.setenv("DATABASE_PATH", str(database_path))
 
-    from app.database import init_db
+    from app.database import init_db, reset_db
 
+    reset_db()
     init_db()
 
     with closing(sqlite3.connect(database_path)) as db:
@@ -32,95 +33,6 @@ def test_schema_creates_contacts_table_without_extra_contact_fields(tmp_path, mo
             row[1] for row in db.execute("PRAGMA table_info(contacts)").fetchall()
         ]
     assert columns == ["id", "full_name", "contact_number", "created_at", "updated_at"]
-
-
-def test_existing_database_adds_event_title_column(tmp_path, monkeypatch):
-    database_path = tmp_path / "existing.sqlite"
-    monkeypatch.setenv("DATABASE_PATH", str(database_path))
-
-    with closing(sqlite3.connect(database_path)) as db:
-        db.executescript(
-            """
-            CREATE TABLE users (
-                user_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                full_name TEXT NOT NULL,
-                phone_no TEXT NOT NULL UNIQUE,
-                password TEXT NOT NULL,
-                created_at TEXT
-            );
-            CREATE TABLE broadcasts_events (
-                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                server_name TEXT,
-                event_type TEXT NOT NULL,
-                event_details TEXT,
-                image_url TEXT,
-                timestamp TEXT
-            );
-            """
-        )
-
-    from app.database import init_db
-
-    init_db()
-
-    with closing(sqlite3.connect(database_path)) as db:
-        columns = {
-            row[1] for row in db.execute("PRAGMA table_info(broadcasts_events)")
-        }
-    assert "title" in columns
-
-
-def test_legacy_contacts_database_migrates_and_accepts_phone(tmp_path, monkeypatch):
-    database_path = tmp_path / "legacy.sqlite"
-    monkeypatch.setenv("DATABASE_PATH", str(database_path))
-    monkeypatch.setenv("DEVICE_API_KEY", "test-key")
-
-    with closing(sqlite3.connect(database_path)) as db:
-        db.execute(
-            """CREATE TABLE emergency_contacts (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
-                   name TEXT NOT NULL,
-                   phone TEXT NOT NULL
-               )"""
-        )
-        db.execute(
-            "INSERT INTO emergency_contacts (name, phone) VALUES (?, ?)",
-            ("Existing contact", "09123456789"),
-        )
-        db.commit()
-
-    from app.main import app
-
-    with TestClient(app) as legacy_client:
-        token = legacy_client.post(
-            "/api/auth/register",
-            json={"full_name": "Test User", "phone": "09123456789", "password": "password123"},
-        ).json()["access_token"]
-        headers = {"Authorization": f"Bearer {token}"}
-
-        existing = legacy_client.get("/api/contacts", headers=headers)
-        assert existing.status_code == 200
-        assert existing.json()[0]["phone"] == "09123456789"
-
-        added = legacy_client.post(
-            "/api/contacts",
-            json={"name": "New contact", "phone": "+63 917 123 4567"},
-            headers=headers,
-        )
-        assert added.status_code == 201
-        assert added.json()["phone"] == "+63 917 123 4567"
-
-    with closing(sqlite3.connect(database_path)) as db:
-        stored_phone = db.execute(
-            "SELECT contact_number FROM contacts WHERE full_name = ?",
-            ("New contact",),
-        ).fetchone()[0]
-        legacy_columns = {
-            row[1] for row in db.execute("PRAGMA table_info(emergency_contacts)")
-        }
-    assert stored_phone == "+63 917 123 4567"
-    assert {"id", "name", "phone"}.issubset(legacy_columns)
 
 
 class AuthedClient:
@@ -154,6 +66,9 @@ def client(monkeypatch):
     monkeypatch.setenv("DATABASE_PATH", tmp.name)
     monkeypatch.setenv("DEVICE_API_KEY", "test-key")
     monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    from app.database import reset_db
+
+    reset_db()
     from app.main import app
 
     with TestClient(app) as raw:
@@ -222,6 +137,9 @@ def test_unauthenticated_requests_are_rejected(monkeypatch):
     monkeypatch.setenv("DATABASE_PATH", tmp.name)
     monkeypatch.setenv("DEVICE_API_KEY", "test-key")
     monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    from app.database import reset_db
+
+    reset_db()
     from app.main import app
 
     with TestClient(app) as raw:

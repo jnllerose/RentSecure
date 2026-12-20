@@ -1,11 +1,12 @@
 import secrets
-import sqlite3
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
+from ..models import Device
 from ..schemas import DeviceOut, DeviceProvisioned, DeviceRegister
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
@@ -15,50 +16,68 @@ router = APIRouter(prefix="/api/devices", tags=["devices"])
 def provision_device(
     payload: DeviceRegister,
     user: dict = Depends(auth.get_current_user),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
     device_id = uuid.uuid4().hex
     secret = secrets.token_urlsafe(32)
-    db.execute(
-        "INSERT INTO devices (device_id, secret_hash, owner_user_id, name) "
-        "VALUES (?, ?, ?, ?)",
-        (device_id, auth.hash_password(secret), user["user_id"], payload.name.strip()),
+    device = Device(
+        device_id=device_id,
+        secret_hash=auth.hash_password(secret),
+        owner_user_id=user["user_id"],
+        name=payload.name.strip(),
     )
+    db.add(device)
     db.commit()
-    row = db.execute(
-        "SELECT device_id, name, owner_user_id, created_at FROM devices "
-        "WHERE device_id = ?",
-        (device_id,),
-    ).fetchone()
-    return DeviceProvisioned(secret=secret, **dict(row))
+    db.refresh(device)
+    return DeviceProvisioned(
+        secret=secret,
+        device_id=device.device_id,
+        name=device.name,
+        owner_user_id=device.owner_user_id,
+        created_at=device.created_at,
+    )
 
 
 @router.get("", response_model=list[DeviceOut])
 def list_devices(
     user: dict = Depends(auth.get_current_user),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
-    rows = db.execute(
-        "SELECT device_id, name, owner_user_id, created_at FROM devices "
-        "WHERE owner_user_id = ? ORDER BY created_at ASC",
-        (user["user_id"],),
-    ).fetchall()
-    return [DeviceOut(**dict(row)) for row in rows]
+    rows = (
+        db.query(Device)
+        .filter(Device.owner_user_id == user["user_id"])
+        .order_by(Device.created_at.asc())
+        .all()
+    )
+    return [
+        DeviceOut(
+            device_id=d.device_id,
+            name=d.name,
+            owner_user_id=d.owner_user_id,
+            created_at=d.created_at,
+        )
+        for d in rows
+    ]
 
 
 @router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_device(
     device_id: str,
     user: dict = Depends(auth.get_current_user),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
-    cursor = db.execute(
-        "DELETE FROM devices WHERE device_id = ? AND owner_user_id = ?",
-        (device_id, user["user_id"]),
+    device = (
+        db.query(Device)
+        .filter(
+            Device.device_id == device_id,
+            Device.owner_user_id == user["user_id"],
+        )
+        .first()
     )
-    db.commit()
-    if cursor.rowcount == 0:
+    if device is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
         )
+    db.delete(device)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

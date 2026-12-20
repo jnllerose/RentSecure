@@ -33,6 +33,14 @@ def database_path() -> str:
     return str(path)
 
 
+def database_url() -> str:
+    """SQLAlchemy URL. Defaults to SQLite; set DATABASE_URL for PostgreSQL."""
+    configured = os.environ.get("DATABASE_URL")
+    if configured:
+        return configured
+    return f"sqlite:///{database_path()}"
+
+
 def cors_origins() -> list[str]:
     raw = os.environ.get("CORS_ORIGINS", "*")
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
