@@ -47,13 +47,13 @@ to take with you when you move.
 
 === 3.3 Register (bind) your device
 
-1. On the device (over SSH or its terminal), run:
-   ```text
-   python3 device_identity.py
-   ```
-2. Note the printed *device_id* and *secret*.
-3. In the app, open the *Devices* tab and tap *Register Device*.
-4. Enter the *device_id*, *secret*, and a name (e.g. "Front door").
+1. During Wi-Fi setup, the device's setup page shows a *pairing QR code*.
+2. In the app, open the *Devices* tab and tap *Scan QR Code*.
+3. Point your camera at the QR — the device ID and secret fill in automatically.
+4. (Optional) Enter a name (e.g. "Front door") and tap *Register Device*.
+
+*No camera?* Pair manually: run `python3 device_identity.py` on the device
+(over SSH) and type the printed device ID and secret.
 
 === 3.4 Enroll your face
 

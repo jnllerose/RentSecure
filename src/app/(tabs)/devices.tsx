@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 
 import { api, type Device } from '@/lib/api';
 
@@ -35,6 +36,8 @@ export default function DevicesScreen() {
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [permission, requestPermission] = useCameraPermissions();
 
   const loadDevices = useCallback(async () => {
     try {
@@ -107,6 +110,39 @@ export default function DevicesScreen() {
     );
   }
 
+  async function startScan() {
+    if (!permission?.granted) {
+      const result = await requestPermission();
+      if (!result.granted) {
+        Alert.alert(
+          'Camera needed',
+          'Allow camera access to scan the pairing QR code.'
+        );
+        return;
+      }
+    }
+    setScanning(true);
+  }
+
+  function onBarcodeScanned({ data }: { data: string }) {
+    setScanning(false);
+    try {
+      const parsed = JSON.parse(data);
+      if (parsed.device_id && parsed.secret) {
+        setDeviceId(String(parsed.device_id));
+        setSecret(String(parsed.secret));
+        Alert.alert('Code scanned', 'Device ID and secret filled in.');
+      } else {
+        Alert.alert(
+          'Not a pairing code',
+          'This QR is not a RentSecure device code.'
+        );
+      }
+    } catch {
+      Alert.alert('Invalid QR', 'Could not read this QR code.');
+    }
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -122,11 +158,11 @@ export default function DevicesScreen() {
         </Text>
 
         <View style={styles.infoCard}>
-          <Text style={styles.infoTitle}>How to find your credentials</Text>
+          <Text style={styles.infoTitle}>How to pair your device</Text>
           <Text style={styles.infoText}>
-            On the Pi, run:{'\n\n'}
-            {'  python3 device_identity.py\n\n'}
-            Copy the printed device_id and secret here.
+            During Wi-Fi setup, the Pi shows a pairing QR code. Tap "Scan QR"
+            below and point your camera at it. You can also enter the device ID
+            and secret manually (run python3 device_identity.py on the Pi).
           </Text>
         </View>
 
@@ -140,6 +176,32 @@ export default function DevicesScreen() {
 
         <View style={styles.formCard}>
           <Text style={styles.formTitle}>Register a device</Text>
+
+          <Pressable
+            style={[styles.scanButton, scanning && styles.disabled]}
+            onPress={startScan}
+            disabled={scanning}
+          >
+            <Text style={styles.scanButtonText}>
+              {scanning ? 'Point camera at the QR…' : 'Scan QR Code'}
+            </Text>
+          </Pressable>
+
+          {scanning && (
+            <View style={styles.cameraWrap}>
+              <CameraView
+                style={styles.camera}
+                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                onBarcodeScanned={onBarcodeScanned}
+              />
+              <Pressable
+                style={styles.cancelButton}
+                onPress={() => setScanning(false)}
+              >
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+            </View>
+          )}
 
           <Text style={styles.label}>Device ID</Text>
           <TextInput
@@ -396,5 +458,35 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     marginLeft: 8,
+  },
+  scanButton: {
+    backgroundColor: '#287252',
+    padding: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  scanButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  cameraWrap: {
+    marginBottom: 16,
+  },
+  camera: {
+    width: '100%',
+    height: 260,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#0F1420',
+  },
+  cancelButton: {
+    padding: 12,
+    alignItems: 'center',
+  },
+  cancelText: {
+    color: '#64736D',
+    fontWeight: '700',
   },
 });

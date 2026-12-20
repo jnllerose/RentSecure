@@ -50,8 +50,8 @@ npx expo start
 
 1. *Register* a new account (name, phone, password) — then *login*.
 2. *Sign out* (Settings → Sign Out) and sign back in.
-3. *Register a device* — Devices tab → enter the Pi's `device_id` + `secret`
-   (from `python3 device_identity.py` on the Pi).
+3. *Register a device* — Devices tab → tap *Scan QR Code* and scan the Pi's
+   pairing QR (or enter the `device_id` + `secret` manually).
 4. *Arm / disarm* — Home tab → toggle *Home* and *Away*.
 5. *Add / remove* an emergency contact — Contacts tab.
 6. *View events* — Events tab (and optionally add a test event).

@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
+import pairing
 import wifi
 
 app = FastAPI(title="RentSecure WiFi Setup")
@@ -39,6 +40,11 @@ PAGE = """<!doctype html>
   <input id="pass" type="password" placeholder="WiFi password">
   <button onclick="connect()">Connect</button>
   <div id="status"></div>
+  <hr style="border:none;border-top:1px solid #2a3448;margin:22px 0;">
+  <h2 style="font-size:16px;color:#4da3ff;">Pair your device</h2>
+  <p style="font-size:13px;color:#8fa0b8;">Scan this QR with the RentSecure app to register your device.</p>
+  <div id="pair-qr" style="background:#fff;padding:10px;border-radius:8px;display:inline-block;"></div>
+  <div id="pair-info" style="margin-top:10px;font-size:12px;color:#8fa0b8;"></div>
 <script>
   async function load() {
     const d = await (await fetch('/api/wifi/scan')).json();
@@ -59,7 +65,18 @@ PAGE = """<!doctype html>
     if (!d.ok) { st.textContent = 'Error: ' + (d.error || 'failed'); return; }
     st.textContent = d.online ? 'Connected ✓ — internet reachable.' : 'Connected, but no internet yet.';
   }
+  async function loadPair() {
+    try {
+      const d = await (await fetch('/api/pair')).json();
+      document.getElementById('pair-qr').innerHTML = d.qr_svg;
+      document.getElementById('pair-info').textContent =
+        'device_id: ' + d.device_id + '  ·  secret: ' + d.secret;
+    } catch (e) {
+      document.getElementById('pair-info').textContent = 'Pairing unavailable.';
+    }
+  }
   load();
+  loadPair();
 </script>
 </body>
 </html>"""
@@ -88,3 +105,13 @@ def connect(payload: WifiConnect):
     if not ok:
         return JSONResponse({"ok": False, "error": msg}, status_code=400)
     return {"ok": True, "online": wifi.is_online()}
+
+
+@app.get("/api/pair")
+def pair():
+    payload = pairing.pairing_payload()
+    return {
+        "device_id": payload["device_id"],
+        "secret": payload["secret"],
+        "qr_svg": pairing.make_qr_svg(pairing.pairing_json()),
+    }
