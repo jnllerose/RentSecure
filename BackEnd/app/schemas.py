@@ -174,3 +174,24 @@ class DeviceOut(BaseModel):
     name: str
     owner_user_id: int | None = None
     created_at: str | None = None
+
+
+# ---------- Face enrollment ----------
+class FaceImageUploadIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    filename: str = Field(min_length=1, max_length=255)
+    data: str = Field(min_length=1)  # base64-encoded image bytes
+
+
+class FaceImageUploadOut(BaseModel):
+    object_key: str
+
+
+class FaceModelUploadIn(BaseModel):
+    model: str = Field(min_length=1)  # face_recognizer.yml contents
+    labels: str = Field(min_length=1)  # face_labels.json contents
+
+
+class FaceModelOut(BaseModel):
+    model: str
+    labels: str

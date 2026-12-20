@@ -181,6 +181,66 @@ def test_uploads_require_s3_config(client):
     )
 
 
+def test_face_enrollment_requires_s3_config(client, device_headers):
+    assert (
+        client.post(
+            "/api/device/face-images",
+            json={"name": "owner", "filename": "a.jpg", "data": "AAAA"},
+            headers=device_headers,
+        ).status_code
+        == 503
+    )
+    assert client.get("/api/face-images").status_code == 503
+    assert client.get("/api/device/face-model", headers=device_headers).status_code == 503
+
+
+def test_face_enrollment_round_trip(client, device_headers, monkeypatch):
+    import base64 as b64
+
+    from app import storage
+
+    store = {}
+
+    def fake_put(key, data, content_type=None):
+        store[key] = data
+
+    def fake_get(key):
+        return store.get(key)
+
+    def fake_list(prefix):
+        return [k for k in store if k.startswith(prefix)]
+
+    monkeypatch.setattr(storage, "is_enabled", lambda: True)
+    monkeypatch.setattr(storage, "put_object", fake_put)
+    monkeypatch.setattr(storage, "get_object", fake_get)
+    monkeypatch.setattr(storage, "list_objects", fake_list)
+
+    img = b64.b64encode(b"fake-jpeg-bytes").decode()
+
+    up = client.post(
+        "/api/device/face-images",
+        json={"name": "owner", "filename": "owner_1.jpg", "data": img},
+        headers=device_headers,
+    )
+    assert up.status_code == 201, up.text
+
+    dl = client.get("/api/face-images")
+    assert dl.status_code == 200
+    assert dl.headers["content-type"] == "application/zip"
+    assert b"owner_1.jpg" in dl.content
+
+    mu = client.post(
+        "/api/face-model",
+        json={"model": "opencv-lbph-model", "labels": '{"0": "owner"}'},
+    )
+    assert mu.status_code == 201
+
+    dm = client.get("/api/device/face-model", headers=device_headers)
+    assert dm.status_code == 200
+    assert dm.json()["model"] == "opencv-lbph-model"
+    assert dm.json()["labels"] == '{"0": "owner"}'
+
+
 def test_devices_register_list_and_delete(client):
     r = client.post(
         "/api/devices",

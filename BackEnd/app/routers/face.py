@@ -1,0 +1,151 @@
+"""Face enrollment: capture → upload → train (laptop) → deploy back.
+
+The Raspberry Pi uploads captured face images (device auth). The laptop
+downloads them as a ZIP (user auth), trains the LBPH recognizer, uploads the
+trained model, and the Pi downloads it (device auth).
+"""
+import base64
+import io
+import re
+import zipfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+
+from .. import auth, storage
+from ..schemas import (
+    FaceImageUploadIn,
+    FaceImageUploadOut,
+    FaceModelOut,
+    FaceModelUploadIn,
+)
+from .device import require_device
+
+router = APIRouter(prefix="/api", tags=["face-enrollment"])
+
+
+def _require_owner(device: dict) -> int:
+    owner = device.get("owner_user_id")
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Device is not bound to a user yet",
+        )
+    return owner
+
+
+def _safe_label(value: str) -> str:
+    value = value.strip()
+    return re.sub(r"[^A-Za-z0-9_-]", "_", value) or "owner"
+
+
+def _safe_filename(value: str) -> str:
+    return Path(value).name
+
+
+def _face_prefix(owner_id: int) -> str:
+    return f"users/{owner_id}/faces/"
+
+
+def _model_prefix(owner_id: int) -> str:
+    return f"users/{owner_id}/face_model/"
+
+
+@router.post(
+    "/device/face-images",
+    response_model=FaceImageUploadOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_face_image(
+    payload: FaceImageUploadIn,
+    device: dict = Depends(require_device),
+):
+    if not storage.is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="S3 storage is not configured",
+        )
+    owner = _require_owner(device)
+    try:
+        data = base64.b64decode(payload.data, validate=True)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid base64 image data"
+        )
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Empty image data"
+        )
+    object_key = (
+        _face_prefix(owner) + f"{_safe_label(payload.name)}/{_safe_filename(payload.filename)}"
+    )
+    storage.put_object(object_key, data, "image/jpeg")
+    return FaceImageUploadOut(object_key=object_key)
+
+
+@router.get("/device/face-model", response_model=FaceModelOut)
+def get_face_model(device: dict = Depends(require_device)):
+    if not storage.is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="S3 storage is not configured",
+        )
+    owner = _require_owner(device)
+    model = storage.get_object(_model_prefix(owner) + "face_recognizer.yml")
+    labels = storage.get_object(_model_prefix(owner) + "face_labels.json")
+    if model is None or labels is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No face model available yet"
+        )
+    return FaceModelOut(
+        model=model.decode("utf-8", errors="replace"),
+        labels=labels.decode("utf-8", errors="replace"),
+    )
+
+
+@router.get("/face-images")
+def download_face_images(user: dict = Depends(auth.get_current_user)):
+    if not storage.is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="S3 storage is not configured",
+        )
+    prefix = _face_prefix(user["user_id"])
+    keys = storage.list_objects(prefix)
+    if not keys:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No face images uploaded yet"
+        )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for key in keys:
+            data = storage.get_object(key)
+            if data is None:
+                continue
+            zf.writestr(key[len(prefix):], data)
+    buf.seek(0)
+    return Response(
+        content=buf.read(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="face_images.zip"'},
+    )
+
+
+@router.post("/face-model", status_code=status.HTTP_201_CREATED)
+def upload_face_model(
+    payload: FaceModelUploadIn,
+    user: dict = Depends(auth.get_current_user),
+):
+    if not storage.is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="S3 storage is not configured",
+        )
+    prefix = _model_prefix(user["user_id"])
+    storage.put_object(
+        prefix + "face_recognizer.yml", payload.model.encode("utf-8"), "application/x-yaml"
+    )
+    storage.put_object(
+        prefix + "face_labels.json", payload.labels.encode("utf-8"), "application/json"
+    )
+    return {"stored": True}

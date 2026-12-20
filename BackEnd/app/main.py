@@ -8,7 +8,7 @@ from slowapi.errors import RateLimitExceeded
 from . import config
 from .database import init_db
 from .limiter import limiter
-from .routers import auth, contacts, device, devices, events, settings, uploads
+from .routers import auth, contacts, device, devices, events, face, settings, uploads
 
 
 @asynccontextmanager
@@ -41,6 +41,7 @@ app.include_router(contacts.router)
 app.include_router(settings.router)
 app.include_router(uploads.router)
 app.include_router(device.router)
+app.include_router(face.router)
 
 
 @app.get("/health", tags=["meta"])

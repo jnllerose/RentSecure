@@ -4,10 +4,12 @@
 Uses only the standard library (urllib) so the Pi firmware has no extra deps.
 """
 
+import base64
 import json
 import os
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 class BackendClient:
@@ -82,3 +84,27 @@ class BackendClient:
             return data.get("version"), data.get("url"), data.get("sha256")
         except Exception:
             return None
+
+    def upload_face_image(self, image_path, name):
+        """Upload one captured face JPEG for enrollment. Returns (ok, body)."""
+        p = Path(image_path)
+        try:
+            data = base64.b64encode(p.read_bytes()).decode("ascii")
+        except OSError as e:
+            return False, str(e)
+        payload = {"name": name, "filename": p.name, "data": data}
+        status, body = self._post("/api/device/face-images", payload, timeout=30.0)
+        return status == 201, body
+
+    def download_face_model(self, model_path, labels_path):
+        """Download the trained LBPH model + labels. Returns (ok, error)."""
+        status, body = self._get("/api/device/face-model", timeout=30.0)
+        if status != 200:
+            return False, body
+        try:
+            data = json.loads(body)
+            Path(model_path).write_text(data["model"], encoding="utf-8")
+            Path(labels_path).write_text(data["labels"], encoding="utf-8")
+            return True, None
+        except (OSError, KeyError, ValueError) as e:
+            return False, str(e)
