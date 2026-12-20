@@ -87,10 +87,14 @@ def client(monkeypatch):
 
 @pytest.fixture()
 def device_headers(client):
-    r = client.post("/api/devices", json={"name": "Test Device"})
+    device_id = "testdeviceid123"
+    secret = "test-device-secret-123"
+    r = client.post(
+        "/api/devices",
+        json={"device_id": device_id, "secret": secret, "name": "Test Device"},
+    )
     assert r.status_code == 201, r.text
-    d = r.json()
-    return {"X-Device-Id": d["device_id"], "X-Device-Key": d["secret"]}
+    return {"X-Device-Id": device_id, "X-Device-Key": secret}
 
 
 def test_health(client):
@@ -177,18 +181,30 @@ def test_uploads_require_s3_config(client):
     )
 
 
-def test_devices_provision_list_and_delete(client):
-    r = client.post("/api/devices", json={"name": "Front Door"})
+def test_devices_register_list_and_delete(client):
+    r = client.post(
+        "/api/devices",
+        json={"device_id": "frontdoor1", "secret": "secret-123", "name": "Front Door"},
+    )
     assert r.status_code == 201
     d = r.json()
-    assert d["device_id"] and d["secret"] and d["name"] == "Front Door"
+    assert d["device_id"] == "frontdoor1" and d["name"] == "Front Door"
     assert d["owner_user_id"] is not None
 
-    listed = client.get("/api/devices").json()
-    assert any(dev["device_id"] == d["device_id"] for dev in listed)
+    # Duplicate registration conflicts.
+    assert (
+        client.post(
+            "/api/devices",
+            json={"device_id": "frontdoor1", "secret": "another-secret", "name": "X"},
+        ).status_code
+        == 409
+    )
 
-    assert client.delete(f"/api/devices/{d['device_id']}").status_code == 204
-    assert client.delete(f"/api/devices/{d['device_id']}").status_code == 404
+    listed = client.get("/api/devices").json()
+    assert any(dev["device_id"] == "frontdoor1" for dev in listed)
+
+    assert client.delete("/api/devices/frontdoor1").status_code == 204
+    assert client.delete("/api/devices/frontdoor1").status_code == 404
 
 
 def test_unauthenticated_requests_are_rejected(monkeypatch):

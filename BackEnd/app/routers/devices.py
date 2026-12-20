@@ -1,36 +1,36 @@
-import secrets
-import uuid
-
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
 from ..models import Device
-from ..schemas import DeviceOut, DeviceProvisioned, DeviceRegister
+from ..schemas import DeviceOut, DeviceRegister
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 
 
-@router.post("", response_model=DeviceProvisioned, status_code=status.HTTP_201_CREATED)
-def provision_device(
+@router.post("", response_model=DeviceOut, status_code=status.HTTP_201_CREATED)
+def register_device(
     payload: DeviceRegister,
     user: dict = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
-    device_id = uuid.uuid4().hex
-    secret = secrets.token_urlsafe(32)
+    """Bind an existing device (device_id + secret generated on the Pi)."""
+    device_id = payload.device_id.strip()
+    if db.get(Device, device_id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Device already registered"
+        )
     device = Device(
         device_id=device_id,
-        secret_hash=auth.hash_password(secret),
+        secret_hash=auth.hash_password(payload.secret),
         owner_user_id=user["user_id"],
         name=payload.name.strip(),
     )
     db.add(device)
     db.commit()
     db.refresh(device)
-    return DeviceProvisioned(
-        secret=secret,
+    return DeviceOut(
         device_id=device.device_id,
         name=device.name,
         owner_user_id=device.owner_user_id,

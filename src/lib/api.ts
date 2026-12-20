@@ -96,6 +96,13 @@ export type TokenPair = {
   token_type: string;
 };
 
+export type Device = {
+  device_id: string;
+  name: string;
+  owner_user_id: number | null;
+  created_at: string | null;
+};
+
 export const api = {
   login: (phone: string, password: string) =>
     request<TokenPair>('/api/auth/login', {
@@ -107,6 +114,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ full_name: fullName, phone, password }),
     }),
+  getDevices: () => request<Device[]>('/api/devices'),
+  registerDevice: (deviceId: string, secret: string, name: string) =>
+    request<Device>('/api/devices', {
+      method: 'POST',
+      body: JSON.stringify({ device_id: deviceId, secret, name }),
+    }),
+  deleteDevice: (id: string) =>
+    request<void>(`/api/devices/${id}`, { method: 'DELETE' }),
   getEvents: () => request<SecurityEvent[]>('/api/events'),
   createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>
     request<SecurityEvent>('/api/events', {

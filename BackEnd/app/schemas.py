@@ -164,6 +164,8 @@ class PresignDownloadOut(BaseModel):
 
 # ---------- Devices ----------
 class DeviceRegister(BaseModel):
+    device_id: str = Field(min_length=8, max_length=64)
+    secret: str = Field(min_length=8, max_length=128)
     name: str = Field(default="", max_length=100)
 
 
@@ -172,7 +174,3 @@ class DeviceOut(BaseModel):
     name: str
     owner_user_id: int | None = None
     created_at: str | None = None
-
-
-class DeviceProvisioned(DeviceOut):
-    secret: str  # returned once at provisioning time
