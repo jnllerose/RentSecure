@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 import pairing
+import setup_ap
 import wifi
 
 app = FastAPI(title="RentSecure WiFi Setup")
@@ -101,8 +102,12 @@ def scan():
 def connect(payload: WifiConnect):
     if not payload.ssid.strip():
         raise HTTPException(status_code=400, detail="ssid required")
+    # Release wlan0 from the setup AP so NetworkManager can connect.
+    setup_ap.stop_ap()
     ok, msg = wifi.connect(payload.ssid.strip(), payload.password)
     if not ok:
+        # Restore the AP so the user can retry from the portal.
+        setup_ap.start_ap()
         return JSONResponse({"ok": False, "error": msg}, status_code=400)
     return {"ok": True, "online": wifi.is_online()}
 

@@ -1,43 +1,39 @@
 # Device Setup (WiFi provisioning)
 
-How a new user gets the Raspberry Pi onto their home Wi-Fi.
+The device auto-provisions Wi-Fi. Whenever it has no internet — first boot,
+after moving to a new home, or after an ownership transfer — it broadcasts a
+setup access point and serves a captive portal.
 
-## Flow
-1. Power on the Pi. If it has no saved Wi-Fi, it should enter **setup mode**.
-2. The Pi hosts an access point **`RentSecure-Setup-XXXX`** and serves this
-   captive portal on port **8081**.
-3. The user's phone connects to that AP, opens `http://192.168.4.1:8081/`
-   (or the portal auto-opens), picks their Wi-Fi, enters the password.
-4. The Pi connects (`nmcli`), verifies internet, then leaves setup mode and
-   starts monitoring.
+## How it works
 
-## One-time AP setup (hostapd + dnsmasq)
+1. On boot, the `rentsecure-setup` watcher (`setup_ap.py`) waits ~45 s for a
+   Wi-Fi connection.
+2. If still offline, it starts `hostapd` + `dnsmasq` (AP `RentSecure-Setup`) and
+   the captive portal (`setup_server.py` on port 8081).
+3. The user's phone connects to `RentSecure-Setup`, opens `http://192.168.4.1:8081/`,
+   picks their Wi-Fi, and enters the password. The same page shows the pairing QR.
+4. The portal releases the AP and connects via NetworkManager (`nmcli`).
+5. Once online, the watcher stops the AP + portal automatically.
+
+## One-time install (already run on the reference Pi)
 
 ```bash
-sudo apt install -y hostapd dnsmasq
+sudo bash device-firmware/setup_ap_install.sh
 ```
 
-`/etc/hostapd/hostapd.conf` (AP = `RentSecure-Setup-XXXX`, no password, ch 1):
-```
-interface=wlan0
-ssid=RentSecure-Setup
-hw_mode=g
-channel=1
-driver=nl80211
-```
+This installs `hostapd` + `dnsmasq`, writes `/etc/hostapd/hostapd.conf` and
+`/etc/dnsmasq.conf`, and enables `rentsecure-setup.service`.
 
-`/etc/dnsmasq.conf` (serve 192.168.4.x):
-```
-interface=wlan0
-dhcp-range=192.168.4.10,192.168.4.100,12h
-```
+## Manual run (if you prefer to test by hand)
 
-Then start the portal:
 ```bash
 cd device-firmware
-uvicorn setup_server:app --host 0.0.0.0 --port 8081
+~/RentSecure/sensor-tests/venv/bin/uvicorn setup_server:app --host 0.0.0.0 --port 8081
 ```
 
-In production this is started automatically by a systemd unit when the device
-has no internet (a boot script checks `wifi.is_online()` and starts the AP +
-portal when offline, then stops them once connected).
+The portal exposes:
+
+- `GET  /` — the setup page (Wi-Fi form + pairing QR)
+- `GET  /api/wifi/scan` — nearby SSIDs
+- `POST /api/wifi/connect` — join a Wi-Fi network (releases the AP first)
+- `GET  /api/pair` — the device identity + QR code

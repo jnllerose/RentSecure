@@ -1,0 +1,16 @@
+[Unit]
+Description=RentSecure setup-mode watcher (AP + portal when offline)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/adminpi/RentSecure/device-firmware
+ExecStart=/home/adminpi/RentSecure/sensor-tests/venv/bin/python setup_ap.py
+Restart=always
+RestartSec=10
+User=root
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
