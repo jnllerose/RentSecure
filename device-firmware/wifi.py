@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""WiFi provisioning helpers via NetworkManager (nmcli)."""
+
+import subprocess
+
+
+def list_ssids():
+    """Return a deduplicated list of nearby SSIDs (most recent first)."""
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "SSID", "dev", "wifi", "list"],
+            capture_output=True, text=True, timeout=15,
+        ).stdout
+    except Exception:
+        return []
+    ssids = []
+    seen = set()
+    for line in out.splitlines():
+        ssid = line.split(":", 1)[0].strip()
+        if ssid and ssid not in seen:
+            seen.add(ssid)
+            ssids.append(ssid)
+    return ssids
+
+
+def connect(ssid, password=""):
+    """Connect to a WiFi network. Returns (ok, message)."""
+    try:
+        cmd = ["nmcli", "dev", "wifi", "connect", ssid]
+        if password:
+            cmd += ["password", password]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return r.returncode == 0, (r.stdout or r.stderr).strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def is_online():
+    """Return True if the Pi has internet access."""
+    import urllib.request
+    try:
+        urllib.request.urlopen("http://connectivitycheck.gstatic.com/generate_204", timeout=5)
+        return True
+    except Exception:
+        return False
+
+
+def current_ssid():
+    """Return the currently connected SSID, or None."""
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+        for line in out.splitlines():
+            if line.startswith("yes:"):
+                return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return None
