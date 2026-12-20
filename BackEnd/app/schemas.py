@@ -12,6 +12,7 @@ class EventCreate(BaseModel):
     type: EventType
     title: str = Field(min_length=1, max_length=200)
     details: str = Field(default="", max_length=2000)
+    image_url: str | None = Field(default=None, max_length=500)
 
 
 class EventOut(BaseModel):
@@ -20,6 +21,7 @@ class EventOut(BaseModel):
     title: str
     details: str
     created_at: str
+    image_url: str | None = None
 
 
 # ---------- Contacts ----------
@@ -135,6 +137,23 @@ class TokenOut(BaseModel):
 
 class RefreshIn(BaseModel):
     refresh_token: str = Field(min_length=1, max_length=512)
+
+
+# ---------- Uploads (S3 presigned) ----------
+class PresignUploadIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(default="image/jpeg", max_length=100)
+
+
+class PresignUploadOut(BaseModel):
+    url: str
+    object_key: str
+    expires_in: int
+
+
+class PresignDownloadOut(BaseModel):
+    url: str
+    object_key: str
 
 
 # ---------- Devices ----------

@@ -26,6 +26,7 @@ def _to_out(event: BroadcastEvent) -> EventOut:
         title=event.title or event.event_type,
         details=event.event_details or "",
         created_at=event.timestamp,
+        image_url=event.image_url,
     )
 
 
@@ -36,6 +37,7 @@ def insert_event(db: Session, payload: EventCreate) -> EventOut:
         event_type=payload.type,
         title=payload.title,
         event_details=payload.details,
+        image_url=payload.image_url,
         timestamp=utc_now(),
     )
     db.add(event)

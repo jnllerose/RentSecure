@@ -159,6 +159,19 @@ def test_refresh_token_flow(client):
     )
 
 
+def test_uploads_require_s3_config(client):
+    assert (
+        client.post("/api/uploads/presign", json={"filename": "x.jpg"}).status_code
+        == 503
+    )
+    assert (
+        client.get(
+            "/api/uploads/presign", params={"key": "users/1/events/x.jpg"}
+        ).status_code
+        == 503
+    )
+
+
 def test_devices_provision_list_and_delete(client):
     r = client.post("/api/devices", json={"name": "Front Door"})
     assert r.status_code == 201

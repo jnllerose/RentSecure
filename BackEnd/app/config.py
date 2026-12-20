@@ -60,3 +60,11 @@ def jwt_expiry_minutes() -> int:
 
 def jwt_refresh_expiry_days() -> int:
     return int(os.environ.get("JWT_REFRESH_EXPIRY_DAYS", "30"))
+
+
+def s3_bucket() -> str | None:
+    return os.environ.get("S3_BUCKET") or None
+
+
+def s3_region() -> str:
+    return os.environ.get("S3_REGION", "ap-northeast-1")
