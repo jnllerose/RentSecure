@@ -56,5 +56,17 @@ docker compose up -d --build
 - PostgreSQL data lives in the `pgdata` Docker volume; it survives container
   rebuilds. Back it up with `docker compose exec db pg_dump -U rentsecure rentsecure`.
 - Set `DEVICE_OFFLINE_AFTER_SECONDS` if you want a different offline threshold.
-- S3 (snapshot/video/model storage) and CI/CD (GitHub Actions → ECR/SSH) are
-  follow-up Phase 3 items, not yet wired in.
+- **S3 media:** set `S3_BUCKET` (and `S3_REGION`) in `.env` to enable presigned
+  snapshot/video upload/download via `/api/uploads/presign`.
+
+## CI/CD (optional)
+
+The repo includes GitHub Actions:
+
+- `.github/workflows/test.yml` — runs `pytest` on push/PR.
+- `.github/workflows/deploy.yml` — on push to `main`, SSHes into the Lightsail
+  instance and runs `git pull` + `docker compose up -d --build`.
+
+Add these repository secrets: `LIGHTSAIL_HOST`, `LIGHTSAIL_USER`,
+`LIGHTSAIL_SSH_KEY` (the private key). Adjust the `cd ~/RentSecure` path in
+`deploy.yml` to match where the repo is cloned.
