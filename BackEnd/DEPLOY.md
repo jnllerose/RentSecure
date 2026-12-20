@@ -2,6 +2,32 @@
 
 Target: Ubuntu Lightsail instance (`ap-northeast-1`, repo already cloned).
 
+## ⚡ Direct (no-Docker) — recommended for small instances
+
+If the instance is too small to run Docker + Postgres comfortably (e.g. a
+512 MB–1 GB Lightsail), deploy directly with:
+
+```bash
+cd ~/RentSecure/BackEnd
+bash deploy-direct.sh
+```
+
+This installs PostgreSQL + a Python venv, runs `alembic upgrade head`, and
+starts the API under `systemd` (`rentsecure-api`). Check it with:
+
+```bash
+curl http://localhost:8000/health
+systemctl status rentsecure-api
+```
+
+To update later: `git pull` in `~/RentSecure`, then re-run
+`bash deploy-direct.sh` (it re-installs deps + migrates) or manually:
+`.venv/bin/alembic upgrade head && sudo systemctl restart rentsecure-api`.
+
+---
+
+## Docker + Compose (alternative, if the instance can handle it)
+
 ## 1. Install Docker + Compose (once)
 
 ```bash

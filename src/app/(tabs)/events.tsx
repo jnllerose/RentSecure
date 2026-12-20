@@ -1,9 +1,10 @@
 
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +21,26 @@ const filters: FilterType[] = [
   'Voice SOS',
   'Device Status',
 ];
+
+function MediaImage({ objectKey }: { objectKey: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getMediaUrl(objectKey)
+      .then((r) => {
+        if (active) setUrl(r.url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [objectKey]);
+
+  if (!url) return null;
+  return <Image source={{ uri: url }} style={styles.mediaImage} />;
+}
 
 export default function EventsScreen() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
@@ -80,6 +101,7 @@ export default function EventsScreen() {
         type,
         title: example.title,
         details: example.details,
+        image_url: null,
       });
 
       await loadEvents();
@@ -273,6 +295,10 @@ export default function EventsScreen() {
                 <Text style={styles.eventDetails}>
                   {event.details}
                 </Text>
+
+                {event.image_url != null && (
+                  <MediaImage objectKey={event.image_url} />
+                )}
 
                 <Text style={styles.eventDate}>
                   {formatDate(event.created_at)}
@@ -507,6 +533,13 @@ const styles = StyleSheet.create({
     color: '#8A9890',
     fontSize: 11,
     marginTop: 9,
+  },
+  mediaImage: {
+    width: '100%',
+    height: 160,
+    borderRadius: 10,
+    marginTop: 10,
+    backgroundColor: '#EDF1EE',
   },
   testSection: {
     marginTop: 28,

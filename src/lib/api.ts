@@ -9,6 +9,7 @@ export type SecurityEvent = {
   title: string;
   details: string;
   created_at: string;
+  image_url: string | null;
 };
 
 export type Contact = {
@@ -159,4 +160,8 @@ export const api = {
       body: JSON.stringify({ mode }),
     }),
   getDeviceStatus: () => request<DeviceStatus>('/api/device/status'),
+  getMediaUrl: (key: string) =>
+    request<{ url: string; object_key: string }>(
+      `/api/uploads/presign?key=${encodeURIComponent(key)}`
+    ),
 };
