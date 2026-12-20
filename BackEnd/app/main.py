@@ -1,14 +1,21 @@
+import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI  # pyright: ignore[reportMissingImports]
+from fastapi import Depends, FastAPI  # pyright: ignore[reportMissingImports]
 from fastapi.middleware.cors import CORSMiddleware  # pyright: ignore[reportMissingImports]
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from . import config
-from .database import init_db
+from .database import get_db, init_db
 from .limiter import limiter
+from .models import BroadcastEvent, Device, User
 from .routers import auth, contacts, device, devices, events, face, settings, uploads
+
+START_TIME = time.time()
 
 
 @asynccontextmanager
@@ -46,5 +53,29 @@ app.include_router(face.router)
 
 
 @app.get("/health", tags=["meta"])
-def health():
-    return {"status": "ok"}
+def health(db: Session = Depends(get_db)):
+    database = "ok"
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        database = "unavailable"
+
+    body = {
+        "status": "ok" if database == "ok" else "degraded",
+        "database": database,
+        "version": app.version,
+        "uptime_seconds": round(time.time() - START_TIME, 1),
+    }
+    if database != "ok":
+        return JSONResponse(status_code=503, content=body)
+    return body
+
+
+@app.get("/metrics", tags=["meta"])
+def metrics(db: Session = Depends(get_db)):
+    return {
+        "users": db.query(User).count(),
+        "devices": db.query(Device).count(),
+        "events": db.query(BroadcastEvent).count(),
+        "uptime_seconds": round(time.time() - START_TIME, 1),
+    }

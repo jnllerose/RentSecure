@@ -20,3 +20,5 @@ jobs:
             git pull origin main
             cd BackEnd
             docker compose up -d --build
+            sleep 8
+            curl -fsS http://localhost:8000/health

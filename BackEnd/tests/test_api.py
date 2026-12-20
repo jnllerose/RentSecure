@@ -106,7 +106,19 @@ def device_headers(client):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["database"] == "ok"
+    assert body["version"] == "1.0.0"
+    assert body["uptime_seconds"] >= 0
+
+
+def test_metrics(client):
+    body = client.get("/metrics").json()
+    assert body["users"] >= 1
+    assert body["devices"] >= 0
+    assert body["events"] >= 0
+    assert body["uptime_seconds"] >= 0
 
 
 def test_auth_register_login_and_duplicate(client):
