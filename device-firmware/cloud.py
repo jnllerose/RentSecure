@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Cloud sync — heartbeat + event upload + offline queue, wired to the firmware."""
+"""Cloud sync — heartbeat + event upload + offline queue, wired to the firmware.
+
+Optionally also handles the alarm response (snapshot/video capture + SMS) when
+a GSM module, emergency contacts, and a media capture are provided.
+"""
 
 import threading
 
@@ -21,6 +25,9 @@ class CloudSync:
         firmware="1.0.0",
         heartbeat_interval=30.0,
         flush_interval=30.0,
+        gsm=None,
+        contacts=None,
+        media=None,
     ):
         identity = load_identity()
         if identity is None:
@@ -32,6 +39,9 @@ class CloudSync:
         self.firmware = firmware
         self.heartbeat_interval = heartbeat_interval
         self.flush_interval = flush_interval
+        self.gsm = gsm
+        self.contacts = list(contacts or [])
+        self.media = media
         self._stop = threading.Event()
 
     def attach(self, firmware):
@@ -44,10 +54,31 @@ class CloudSync:
 
         def on_alarm(state):
             self.report("Intrusion", "Unregistered person detected")
+            self._capture_evidence()
+            self._notify_sms()
 
         firmware._on_event = on_event
         firmware._on_alarm = on_alarm
         return self
+
+    def _capture_evidence(self):
+        if self.media is None:
+            return
+        snap = self.media.snapshot()
+        if snap:
+            print("[cloud] snapshot saved: %s" % snap)
+
+    def _notify_sms(self):
+        if self.gsm is None or not self.contacts:
+            return
+        try:
+            results = self.gsm.send_alert(
+                self.contacts, "RentSecure: Intrusion detected!"
+            )
+            for number, ok in results:
+                print("[cloud] SMS %s -> %s" % ("sent" if ok else "FAILED", number))
+        except Exception as e:
+            print("[cloud] SMS error:", e)
 
     def report(self, event_type, title, details="", image_url=None):
         ok, _body = self.client.send_event(event_type, title, details, image_url)
@@ -64,7 +95,7 @@ class CloudSync:
     def _heartbeat_loop(self):
         while not self._stop.is_set():
             try:
-                ok, body = self.client.heartbeat(self.firmware)
+                _ok, _body = self.client.heartbeat(self.firmware)
                 # TODO: parse body and apply the backend's desired mode (arm/disarm).
             except Exception as e:
                 print("[cloud] heartbeat error:", e)
@@ -82,3 +113,8 @@ class CloudSync:
 
     def stop(self):
         self._stop.set()
+        if self.gsm is not None:
+            try:
+                self.gsm.close()
+            except Exception:
+                pass
