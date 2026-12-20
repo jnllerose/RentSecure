@@ -17,3 +17,6 @@ snapshots/
 
 # Local config / secrets
 .env
+.device_identity.json
+*.db*
+*.sqlite*
