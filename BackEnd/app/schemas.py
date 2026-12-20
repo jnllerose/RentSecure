@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 EventType = Literal["Intrusion", "Voice SOS", "Device Status"]
 SecurityMode = Literal["Home", "Away"]
+FaceStatus = Literal["not_enrolled", "in_progress", "trained", "failed"]
 
 
 # ---------- Events ----------
@@ -174,6 +175,9 @@ class DeviceOut(BaseModel):
     name: str
     owner_user_id: int | None = None
     created_at: str | None = None
+    face_status: str | None = None
+    face_image_count: int | None = None
+    face_updated_at: str | None = None
 
 
 # ---------- Face enrollment ----------
@@ -195,3 +199,14 @@ class FaceModelUploadIn(BaseModel):
 class FaceModelOut(BaseModel):
     model: str
     labels: str
+
+
+class FaceStatusIn(BaseModel):
+    status: FaceStatus
+    image_count: int | None = Field(default=None, ge=0)
+
+
+class FaceStatusOut(BaseModel):
+    status: str
+    image_count: int | None = None
+    updated_at: str | None = None

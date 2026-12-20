@@ -8,16 +8,22 @@ import base64
 import io
 import re
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.orm import Session
 
 from .. import auth, storage
+from ..database import get_db
+from ..models import Device
 from ..schemas import (
     FaceImageUploadIn,
     FaceImageUploadOut,
     FaceModelOut,
     FaceModelUploadIn,
+    FaceStatusIn,
+    FaceStatusOut,
 )
 from .device import require_device
 
@@ -149,3 +155,26 @@ def upload_face_model(
         prefix + "face_labels.json", payload.labels.encode("utf-8"), "application/json"
     )
     return {"stored": True}
+
+
+@router.post("/device/face-status", response_model=FaceStatusOut)
+def report_face_status(
+    payload: FaceStatusIn,
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    """The Pi reports its on-device face-model training status."""
+    row = db.get(Device, device["device_id"])
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
+        )
+    row.face_status = payload.status
+    row.face_image_count = payload.image_count
+    row.face_updated_at = datetime.now(timezone.utc).isoformat()
+    db.commit()
+    return FaceStatusOut(
+        status=row.face_status,
+        image_count=row.face_image_count,
+        updated_at=row.face_updated_at,
+    )

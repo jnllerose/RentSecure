@@ -108,3 +108,11 @@ class BackendClient:
             return True, None
         except (OSError, KeyError, ValueError) as e:
             return False, str(e)
+
+    def report_face_status(self, status, image_count=None):
+        """Report on-device face-model training status. Returns (ok, body)."""
+        payload = {"status": status}
+        if image_count is not None:
+            payload["image_count"] = image_count
+        s, body = self._post("/api/device/face-status", payload)
+        return s == 200, body

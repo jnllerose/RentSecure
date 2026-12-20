@@ -15,6 +15,19 @@ import {
 
 import { api, type Device } from '@/lib/api';
 
+function faceStatusInfo(status: string | null): { label: string; color: string } {
+  switch (status) {
+    case 'trained':
+      return { label: 'Face trained', color: '#287252' };
+    case 'in_progress':
+      return { label: 'Training…', color: '#93681D' };
+    case 'failed':
+      return { label: 'Training failed', color: '#C24141' };
+    default:
+      return { label: 'Face not enrolled', color: '#78877F' };
+  }
+}
+
 export default function DevicesScreen() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [deviceId, setDeviceId] = useState('');
@@ -117,6 +130,14 @@ export default function DevicesScreen() {
           </Text>
         </View>
 
+        <View style={styles.faceNoteCard}>
+          <Text style={styles.faceNoteText}>
+            Face training runs on-device in ~2 seconds (up to 150 images). Run{' '}
+            python3 train_on_device.py on the Pi — its status shows on each
+            device below.
+          </Text>
+        </View>
+
         <View style={styles.formCard}>
           <Text style={styles.formTitle}>Register a device</Text>
 
@@ -178,19 +199,37 @@ export default function DevicesScreen() {
             </Text>
           </View>
         ) : (
-          devices.map((device) => (
-            <View key={device.device_id} style={styles.deviceCard}>
-              <View style={styles.deviceInfo}>
-                <Text style={styles.deviceName}>
-                  {device.name || device.device_id}
-                </Text>
-                <Text style={styles.deviceId}>{device.device_id}</Text>
+          devices.map((device) => {
+            const info = faceStatusInfo(device.face_status);
+            return (
+              <View key={device.device_id} style={styles.deviceCard}>
+                <View style={styles.deviceInfo}>
+                  <Text style={styles.deviceName}>
+                    {device.name || device.device_id}
+                  </Text>
+                  <Text style={styles.deviceId}>{device.device_id}</Text>
+                  <View
+                    style={[
+                      styles.faceBadge,
+                      { backgroundColor: info.color + '18' },
+                    ]}
+                  >
+                    <Text style={[styles.faceBadgeText, { color: info.color }]}>
+                      {info.label}
+                      {device.face_image_count != null
+                        ? ` · ${device.face_image_count} face${
+                            device.face_image_count === 1 ? '' : 's'
+                          }`
+                        : ''}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable onPress={() => removeDevice(device)}>
+                  <Text style={styles.removeText}>Remove</Text>
+                </Pressable>
               </View>
-              <Pressable onPress={() => removeDevice(device)}>
-                <Text style={styles.removeText}>Remove</Text>
-              </Pressable>
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -233,6 +272,17 @@ const styles = StyleSheet.create({
   },
   infoText: {
     color: '#D2E1D9',
+    fontSize: 12,
+    lineHeight: 19,
+  },
+  faceNoteCard: {
+    backgroundColor: '#FFF3D8',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 20,
+  },
+  faceNoteText: {
+    color: '#795F32',
     fontSize: 12,
     lineHeight: 19,
   },
@@ -329,6 +379,17 @@ const styles = StyleSheet.create({
     color: '#78877F',
     fontSize: 12,
     marginTop: 4,
+  },
+  faceBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginTop: 8,
+  },
+  faceBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   removeText: {
     color: '#C24141',

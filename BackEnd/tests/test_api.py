@@ -241,6 +241,29 @@ def test_face_enrollment_round_trip(client, device_headers, monkeypatch):
     assert dm.json()["labels"] == '{"0": "owner"}'
 
 
+def test_device_reports_face_status(client, device_headers):
+    r = client.post(
+        "/api/device/face-status",
+        json={"status": "in_progress"},
+        headers=device_headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["status"] == "in_progress"
+
+    r = client.post(
+        "/api/device/face-status",
+        json={"status": "trained", "image_count": 25},
+        headers=device_headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["status"] == "trained"
+    assert r.json()["image_count"] == 25
+
+    devices = client.get("/api/devices").json()
+    assert devices[0]["face_status"] == "trained"
+    assert devices[0]["face_image_count"] == 25
+
+
 def test_devices_register_list_and_delete(client):
     r = client.post(
         "/api/devices",

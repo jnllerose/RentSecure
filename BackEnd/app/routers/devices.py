@@ -35,6 +35,9 @@ def register_device(
         name=device.name,
         owner_user_id=device.owner_user_id,
         created_at=device.created_at,
+        face_status=device.face_status,
+        face_image_count=device.face_image_count,
+        face_updated_at=device.face_updated_at,
     )
 
 
@@ -55,6 +58,9 @@ def list_devices(
             name=d.name,
             owner_user_id=d.owner_user_id,
             created_at=d.created_at,
+            face_status=d.face_status,
+            face_image_count=d.face_image_count,
+            face_updated_at=d.face_updated_at,
         )
         for d in rows
     ]

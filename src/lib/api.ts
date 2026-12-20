@@ -101,6 +101,9 @@ export type Device = {
   name: string;
   owner_user_id: number | null;
   created_at: string | null;
+  face_status: string | null;
+  face_image_count: number | null;
+  face_updated_at: string | null;
 };
 
 export const api = {
