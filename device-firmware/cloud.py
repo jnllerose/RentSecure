@@ -42,6 +42,7 @@ class CloudSync:
         self.gsm = gsm
         self.contacts = list(contacts or [])
         self.media = media
+        self._firmware = None
         self._stop = threading.Event()
 
     def attach(self, firmware):
@@ -59,6 +60,7 @@ class CloudSync:
 
         firmware._on_event = on_event
         firmware._on_alarm = on_alarm
+        self._firmware = firmware
         return self
 
     def _capture_evidence(self):
@@ -95,11 +97,23 @@ class CloudSync:
     def _heartbeat_loop(self):
         while not self._stop.is_set():
             try:
-                _ok, _body = self.client.heartbeat(self.firmware)
-                # TODO: parse body and apply the backend's desired mode (arm/disarm).
+                ok, body = self.client.heartbeat(self.firmware)
+                if ok and self._firmware is not None:
+                    self._apply_mode(body)
             except Exception as e:
                 print("[cloud] heartbeat error:", e)
             self._stop.wait(self.heartbeat_interval)
+
+    def _apply_mode(self, body):
+        import json
+        try:
+            mode = json.loads(body).get("mode")
+        except Exception:
+            return
+        if mode == "Away":
+            self._firmware.arm()
+        elif mode == "Home":
+            self._firmware.disarm()
 
     def _flush_loop(self):
         while not self._stop.is_set():
