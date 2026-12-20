@@ -1,0 +1,18 @@
+[Unit]
+Description=RentSecure device firmware
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust to where the repo is cloned on the Raspberry Pi.
+WorkingDirectory=/home/pi/RentSecure/device-firmware
+ExecStart=/usr/bin/python3 firmware.py
+Restart=always
+RestartSec=5
+# Adjust to the Pi's username.
+User=pi
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
