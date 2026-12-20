@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
+from ..limiter import limiter
 from ..models import User
-from ..schemas import TokenOut, UserLogin, UserRegister
+from ..schemas import RefreshIn, TokenOut, UserLogin, UserRegister
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -14,7 +15,12 @@ def _normalize_phone(phone: str) -> str:
 
 
 @router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
-def register(payload: UserRegister, db: Session = Depends(get_db)):
+@limiter.limit("5/minute")
+def register(
+    request: Request,
+    payload: UserRegister,
+    db: Session = Depends(get_db),
+):
     phone = _normalize_phone(payload.phone)
     if db.query(User).filter(User.phone_no == phone).first() is not None:
         raise HTTPException(
@@ -29,11 +35,15 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
     db.add(user)
     db.commit()
     db.refresh(user)
-    return TokenOut(access_token=auth.create_access_token(user.user_id))
+    return TokenOut(
+        access_token=auth.create_access_token(user.user_id),
+        refresh_token=auth.create_refresh_token(db, user.user_id),
+    )
 
 
 @router.post("/login", response_model=TokenOut)
-def login(payload: UserLogin, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def login(request: Request, payload: UserLogin, db: Session = Depends(get_db)):
     phone = _normalize_phone(payload.phone)
     user = db.query(User).filter(User.phone_no == phone).first()
     if user is None or not auth.verify_password(payload.password, user.password):
@@ -41,4 +51,22 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid phone number or password",
         )
-    return TokenOut(access_token=auth.create_access_token(user.user_id))
+    return TokenOut(
+        access_token=auth.create_access_token(user.user_id),
+        refresh_token=auth.create_refresh_token(db, user.user_id),
+    )
+
+
+@router.post("/refresh", response_model=TokenOut)
+def refresh(payload: RefreshIn, db: Session = Depends(get_db)):
+    user_id, new_refresh = auth.rotate_refresh_token(db, payload.refresh_token)
+    return TokenOut(
+        access_token=auth.create_access_token(user_id),
+        refresh_token=new_refresh,
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(payload: RefreshIn, db: Session = Depends(get_db)):
+    auth.revoke_refresh_token(db, payload.refresh_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

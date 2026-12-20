@@ -69,6 +69,9 @@ def client(monkeypatch):
     from app.database import reset_db
 
     reset_db()
+    from app.limiter import limiter
+
+    limiter.reset()
     from app.main import app
 
     with TestClient(app) as raw:
@@ -115,6 +118,45 @@ def test_auth_register_login_and_duplicate(client):
         json={"phone": "09123456789", "password": "wrong-password"},
     )
     assert bad.status_code == 401
+
+
+def test_refresh_token_flow(client):
+    r = client.post(
+        "/api/auth/login",
+        json={"phone": "09123456789", "password": "password123"},
+    )
+    assert r.status_code == 200
+    tokens = r.json()
+    assert tokens["access_token"] and tokens["refresh_token"]
+
+    refreshed = client.post(
+        "/api/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert refreshed.status_code == 200
+    new_tokens = refreshed.json()
+    assert new_tokens["refresh_token"] != tokens["refresh_token"]
+
+    # The old refresh token was rotated away.
+    assert (
+        client.post(
+            "/api/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+        ).status_code
+        == 401
+    )
+
+    # Logout revokes the current refresh token.
+    assert (
+        client.post(
+            "/api/auth/logout", json={"refresh_token": new_tokens["refresh_token"]}
+        ).status_code
+        == 204
+    )
+    assert (
+        client.post(
+            "/api/auth/refresh", json={"refresh_token": new_tokens["refresh_token"]}
+        ).status_code
+        == 401
+    )
 
 
 def test_devices_provision_list_and_delete(client):

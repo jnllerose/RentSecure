@@ -68,3 +68,14 @@ class Device(Base):
     owner_user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     name = Column(String, nullable=False, default="")
     created_at = Column(String, default=_utc_now)
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    expires_at = Column(String, nullable=False)
+    created_at = Column(String, default=_utc_now)
+    revoked_at = Column(String, nullable=True)

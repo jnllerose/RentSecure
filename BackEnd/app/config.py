@@ -55,4 +55,8 @@ def jwt_secret() -> str:
 
 
 def jwt_expiry_minutes() -> int:
-    return int(os.environ.get("JWT_EXPIRY_MINUTES", "1440"))
+    return int(os.environ.get("JWT_EXPIRY_MINUTES", "30"))
+
+
+def jwt_refresh_expiry_days() -> int:
+    return int(os.environ.get("JWT_REFRESH_EXPIRY_DAYS", "30"))
