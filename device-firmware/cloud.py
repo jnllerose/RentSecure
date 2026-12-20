@@ -92,7 +92,24 @@ class CloudSync:
     def start(self):
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         threading.Thread(target=self._flush_loop, daemon=True).start()
+        threading.Thread(target=self._ota_loop, daemon=True).start()
         return self
+
+    def _ota_loop(self):
+        from ota import OtaUpdater, current_version
+        updater = OtaUpdater(self.client)
+        while not self._stop.is_set():
+            try:
+                meta = updater.check()
+                if meta and meta[0] != current_version():
+                    print("[cloud] firmware update: %s -> %s" % (current_version(), meta[0]))
+                    updated, msg = updater.update()
+                    print("[cloud] OTA:", msg)
+                    if updated:
+                        updater.restart()
+            except Exception as e:
+                print("[cloud] OTA error:", e)
+            self._stop.wait(3600)  # check hourly
 
     def _heartbeat_loop(self):
         while not self._stop.is_set():

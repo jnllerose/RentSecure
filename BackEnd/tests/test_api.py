@@ -159,6 +159,11 @@ def test_refresh_token_flow(client):
     )
 
 
+def test_firmware_404_when_not_configured(client, device_headers):
+    r = client.get("/api/device/firmware", headers=device_headers)
+    assert r.status_code == 404
+
+
 def test_uploads_require_s3_config(client):
     assert (
         client.post("/api/uploads/presign", json={"filename": "x.jpg"}).status_code

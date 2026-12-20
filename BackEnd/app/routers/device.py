@@ -10,6 +10,7 @@ from ..schemas import (
     DeviceStatusOut,
     EventCreate,
     EventOut,
+    FirmwareOut,
     HeartbeatIn,
     ModeOut,
     ModeUpdate,
@@ -121,3 +122,18 @@ def device_event(payload: EventCreate, db: Session = Depends(get_db)):
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
     return insert_event(db, payload)
+
+
+@router.get(
+    "/device/firmware",
+    response_model=FirmwareOut,
+    dependencies=[Depends(require_device)],
+)
+def firmware_info():
+    """Return the latest firmware version + download URL + checksum (if configured)."""
+    version = config.firmware_version()
+    url = config.firmware_url()
+    sha = config.firmware_sha256()
+    if not (version and url and sha):
+        raise HTTPException(status_code=404, detail="No firmware available")
+    return FirmwareOut(version=version, url=url, sha256=sha)

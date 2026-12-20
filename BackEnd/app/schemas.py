@@ -101,6 +101,12 @@ class HeartbeatIn(BaseModel):
     firmware: str | None = Field(default=None, max_length=50)
 
 
+class FirmwareOut(BaseModel):
+    version: str
+    url: str
+    sha256: str
+
+
 # ---------- Auth ----------
 class UserRegister(BaseModel):
     full_name: str = Field(min_length=1, max_length=100)

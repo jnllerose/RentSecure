@@ -56,3 +56,29 @@ class BackendClient:
             payload["image_url"] = image_url
         status, body = self._post("/api/device/events", payload)
         return status == 201, body
+
+    def _get(self, path, timeout=10.0):
+        url = self.base_url + path
+        req = urllib.request.Request(url, method="GET")
+        if self.device_id:
+            req.add_header("X-Device-Id", self.device_id)
+        if self.secret:
+            req.add_header("X-Device-Key", self.secret)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(errors="replace")
+        except Exception as e:
+            return None, str(e)
+
+    def get_firmware(self):
+        """Return (version, url, sha256) or None if no update is available."""
+        status, body = self._get("/api/device/firmware")
+        if status != 200:
+            return None
+        try:
+            data = json.loads(body)
+            return data.get("version"), data.get("url"), data.get("sha256")
+        except Exception:
+            return None

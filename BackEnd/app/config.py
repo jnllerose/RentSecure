@@ -68,3 +68,15 @@ def s3_bucket() -> str | None:
 
 def s3_region() -> str:
     return os.environ.get("S3_REGION", "ap-northeast-1")
+
+
+def firmware_version() -> str | None:
+    return os.environ.get("FIRMWARE_VERSION") or None
+
+
+def firmware_url() -> str | None:
+    return os.environ.get("FIRMWARE_URL") or None
+
+
+def firmware_sha256() -> str | None:
+    return os.environ.get("FIRMWARE_SHA256") or None
