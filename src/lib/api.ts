@@ -1,3 +1,5 @@
+import { getAccessToken } from './auth';
+
 export type EventType = 'Intrusion' | 'Voice SOS' | 'Device Status';
 export type SecurityMode = 'Home' | 'Away' | null;
 
@@ -51,11 +53,13 @@ async function request<T>(
   try {
     let response: Response;
     try {
+      const token = getAccessToken();
       response = await fetch(`${API_BASE_URL}${path}`, {
         ...options,
         signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...options.headers,
         },
       });
@@ -86,7 +90,23 @@ async function request<T>(
   }
 }
 
+export type TokenPair = {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+};
+
 export const api = {
+  login: (phone: string, password: string) =>
+    request<TokenPair>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone, password }),
+    }),
+  register: (fullName: string, phone: string, password: string) =>
+    request<TokenPair>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ full_name: fullName, phone, password }),
+    }),
   getEvents: () => request<SecurityEvent[]>('/api/events'),
   createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>
     request<SecurityEvent>('/api/events', {

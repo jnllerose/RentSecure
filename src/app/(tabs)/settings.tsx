@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { api, type AppSettings, type DeviceStatus } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 
 type SettingToggleProps = {
   title: string;
@@ -41,6 +42,7 @@ function SettingToggle({
 }
 
 export default function SettingsScreen() {
+  const { signOut } = useAuth();
   const [intrusionAlerts, setIntrusionAlerts] = useState(true);
   const [voiceSOSAlerts, setVoiceSOSAlerts] = useState(true);
   const [deviceSounds, setDeviceSounds] = useState(true);
@@ -321,6 +323,17 @@ export default function SettingsScreen() {
         <Text style={styles.resetText}>Reset Settings</Text>
       </Pressable>
 
+      <Pressable
+        style={({ pressed }) => [
+          styles.signOutButton,
+          pressed && { opacity: 0.7 },
+        ]}
+        onPress={() => signOut()}
+        accessibilityRole="button"
+      >
+        <Text style={styles.signOutText}>Sign Out</Text>
+      </Pressable>
+
       <Text style={styles.footer}>
         RentSecure • Portable renter security
       </Text>
@@ -520,6 +533,18 @@ const styles = StyleSheet.create({
   },
   resetText: {
     color: '#A33F3F',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  signOutButton: {
+    backgroundColor: '#203F35',
+    borderRadius: 12,
+    padding: 15,
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  signOutText: {
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
