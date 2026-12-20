@@ -17,8 +17,10 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg2://rentsecure:${POSTGRES_PASSWORD:-rentsecure}@db:5432/rentsecure
-      JWT_SECRET: ${JWT_SECRET:-change-me}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env (32+ chars)}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-ap-northeast-1}
     depends_on:
       db:
         condition: service_healthy
