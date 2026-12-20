@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""On-device SQLite queue for events that can't reach the backend.
+"""On-device SQLite queue for events (and their media) that can't reach the backend.
 
-Events that fail to upload are buffered here and retried by CloudSync when
-connectivity returns (idempotent by a per-event UUID).
+Events — and optional snapshot/video files — that fail to upload are buffered
+here and flushed by CloudSync when connectivity returns.
 """
 
 import sqlite3
@@ -37,33 +37,45 @@ class OfflineQueue:
                     title TEXT NOT NULL,
                     details TEXT,
                     image_url TEXT,
+                    media_path TEXT,
                     created_at TEXT NOT NULL
                 )
                 """
             )
+            # Migrate older queue files that predate the media_path column.
+            cols = [
+                r[1] for r in conn.execute("PRAGMA table_info(pending_events)").fetchall()
+            ]
+            if "media_path" not in cols:
+                conn.execute("ALTER TABLE pending_events ADD COLUMN media_path TEXT")
             conn.commit()
 
-    def enqueue(self, event_type, title, details="", image_url=None):
+    def enqueue(self, event_type, title, details="", image_url=None, media_path=None):
         event_id = uuid.uuid4().hex
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO pending_events "
-                "(id, event_type, title, details, image_url, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (event_id, event_type, title, details, image_url,
-                 datetime.now(timezone.utc).isoformat()),
+                "(id, event_type, title, details, image_url, media_path, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    event_id,
+                    event_type,
+                    title,
+                    details,
+                    image_url,
+                    media_path,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
             )
             conn.commit()
         return event_id
 
     def size(self):
         with self._lock, self._connect() as conn:
-            return conn.execute(
-                "SELECT COUNT(*) FROM pending_events"
-            ).fetchone()[0]
+            return conn.execute("SELECT COUNT(*) FROM pending_events").fetchone()[0]
 
     def flush(self):
-        """Attempt to upload queued events in order. Returns (sent, remaining)."""
+        """Upload queued events (and their media) in order. Returns (sent, remaining)."""
         with self._lock, self._connect() as conn:
             rows = [
                 dict(r)
@@ -74,15 +86,34 @@ class OfflineQueue:
         if self.client is None or not rows:
             return 0, len(rows)
 
-        sent = 0
+        # Resolve media first: upload any queued snapshot/video files. If the
+        # upload fails (e.g. S3 down), the event still goes out without media —
+        # the local file stays on disk.
+        resolved = []
         for row in rows:
-            ok, _ = self.client.send_event(
-                row["event_type"], row["title"], row["details"], row["image_url"]
-            )
-            if not ok:
-                break  # backend still unreachable; stop and retry later
-            with self._lock, self._connect() as conn:
-                conn.execute("DELETE FROM pending_events WHERE id = ?", (row["id"],))
-                conn.commit()
-            sent += 1
-        return sent, len(rows) - sent
+            image_url = row["image_url"]
+            if row["media_path"]:
+                ok, object_key = self.client.upload_media(row["media_path"])
+                if ok:
+                    image_url = object_key
+            resolved.append((row, image_url))
+
+        events = [
+            {
+                "type": r["event_type"],
+                "title": r["title"],
+                "details": r["details"],
+                "image_url": url,
+            }
+            for r, url in resolved
+        ]
+
+        ok, _ = self.client.send_events_batch(events)
+        if not ok:
+            return 0, len(rows)
+
+        with self._lock, self._connect() as conn:
+            for r, _url in resolved:
+                conn.execute("DELETE FROM pending_events WHERE id = ?", (r["id"],))
+            conn.commit()
+        return len(resolved), 0

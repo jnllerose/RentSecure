@@ -30,20 +30,28 @@ def _to_out(event: BroadcastEvent) -> EventOut:
     )
 
 
-def insert_event(db: Session, payload: EventCreate) -> EventOut:
-    event = BroadcastEvent(
-        user_id=get_service_user_id(db),
-        server_name="RentSecure API",
-        event_type=payload.type,
-        title=payload.title,
-        event_details=payload.details,
-        image_url=payload.image_url,
-        timestamp=utc_now(),
-    )
-    db.add(event)
+def insert_events(db: Session, payloads: list[EventCreate]) -> list[EventOut]:
+    events = []
+    for payload in payloads:
+        event = BroadcastEvent(
+            user_id=get_service_user_id(db),
+            server_name="RentSecure API",
+            event_type=payload.type,
+            title=payload.title,
+            event_details=payload.details,
+            image_url=payload.image_url,
+            timestamp=utc_now(),
+        )
+        db.add(event)
+        events.append(event)
     db.commit()
-    db.refresh(event)
-    return _to_out(event)
+    for event in events:
+        db.refresh(event)
+    return [_to_out(event) for event in events]
+
+
+def insert_event(db: Session, payload: EventCreate) -> EventOut:
+    return insert_events(db, [payload])[0]
 
 
 @router.get("", response_model=list[EventOut])

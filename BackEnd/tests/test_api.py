@@ -264,6 +264,36 @@ def test_device_reports_face_status(client, device_headers):
     assert devices[0]["face_image_count"] == 25
 
 
+def test_device_media_presign_requires_s3(client, device_headers):
+    assert (
+        client.post(
+            "/api/device/media/presign",
+            json={"filename": "snap.jpg", "content_type": "image/jpeg"},
+            headers=device_headers,
+        ).status_code
+        == 503
+    )
+
+
+def test_device_events_batch(client, device_headers):
+    r = client.post(
+        "/api/device/events/batch",
+        json={
+            "events": [
+                {"type": "Intrusion", "title": "Door opened", "details": "test"},
+                {"type": "Device Status", "title": "Online", "details": "test"},
+            ]
+        },
+        headers=device_headers,
+    )
+    assert r.status_code == 201
+    assert r.json()["inserted"] == 2
+
+    events = client.get("/api/events").json()
+    assert len(events) == 2
+    assert {e["type"] for e in events} == {"Intrusion", "Device Status"}
+
+
 def test_devices_register_list_and_delete(client):
     r = client.post(
         "/api/devices",

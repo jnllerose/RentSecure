@@ -1,21 +1,26 @@
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
-from .. import auth, config
+from .. import auth, config, storage
 from ..database import get_db
 from ..models import Device, DeviceState
 from ..schemas import (
     DeviceStatusOut,
+    EventBatchIn,
     EventCreate,
     EventOut,
     FirmwareOut,
     HeartbeatIn,
     ModeOut,
     ModeUpdate,
+    PresignUploadIn,
+    PresignUploadOut,
 )
-from .events import insert_event
+from .events import insert_event, insert_events
 
 router = APIRouter(prefix="/api", tags=["device"])
 
@@ -137,3 +142,42 @@ def firmware_info():
     if not (version and url and sha):
         raise HTTPException(status_code=404, detail="No firmware available")
     return FirmwareOut(version=version, url=url, sha256=sha)
+
+
+@router.post(
+    "/device/media/presign",
+    response_model=PresignUploadOut,
+    dependencies=[Depends(require_device)],
+)
+def device_media_presign(
+    payload: PresignUploadIn,
+    device: dict = Depends(require_device),
+):
+    """Return a presigned S3 PUT URL for a snapshot/video captured by the Pi."""
+    if not storage.is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="S3 storage is not configured",
+        )
+    owner = device.get("owner_user_id")
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Device is not bound to a user",
+        )
+    safe_name = Path(payload.filename).name
+    object_key = f"users/{owner}/events/{uuid.uuid4().hex}/{safe_name}"
+    return storage.presign_upload(object_key, payload.content_type)
+
+
+@router.post(
+    "/device/events/batch",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_device)],
+)
+def device_events_batch(payload: EventBatchIn, db: Session = Depends(get_db)):
+    """Flush a batch of buffered events (offline queue)."""
+    state = _get_or_create_state(db)
+    state.last_seen = datetime.now(timezone.utc).isoformat()
+    insert_events(db, payload.events)
+    return {"inserted": len(payload.events)}

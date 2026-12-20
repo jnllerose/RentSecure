@@ -25,6 +25,10 @@ class EventOut(BaseModel):
     image_url: str | None = None
 
 
+class EventBatchIn(BaseModel):
+    events: list[EventCreate] = Field(min_length=1, max_length=500)
+
+
 # ---------- Contacts ----------
 class ContactBase(BaseModel):
     name: str = Field(min_length=1, max_length=100)

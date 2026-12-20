@@ -116,3 +116,35 @@ class BackendClient:
             payload["image_count"] = image_count
         s, body = self._post("/api/device/face-status", payload)
         return s == 200, body
+
+    def upload_media(self, file_path, content_type="image/jpeg"):
+        """Upload a snapshot/video to S3 via a presigned URL. Returns (ok, object_key)."""
+        p = Path(file_path)
+        if not p.exists():
+            return False, None
+        presign_status, presign_body = self._post(
+            "/api/device/media/presign",
+            {"filename": p.name, "content_type": content_type},
+        )
+        if presign_status != 200:
+            return False, None
+        try:
+            data = json.loads(presign_body)
+            url = data["url"]
+            object_key = data["object_key"]
+        except (KeyError, ValueError):
+            return False, None
+        try:
+            req = urllib.request.Request(url, data=p.read_bytes(), method="PUT")
+            req.add_header("Content-Type", content_type)
+            with urllib.request.urlopen(req, timeout=60.0) as resp:
+                if resp.status not in (200, 201, 204):
+                    return False, None
+        except Exception:
+            return False, None
+        return True, object_key
+
+    def send_events_batch(self, events):
+        """Upload a batch of buffered events. Returns (ok, body)."""
+        s, body = self._post("/api/device/events/batch", {"events": events}, timeout=30.0)
+        return s == 201, body

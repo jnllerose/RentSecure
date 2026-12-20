@@ -54,8 +54,13 @@ class CloudSync:
             self.report(backend_type, title)
 
         def on_alarm(state):
-            self.report("Intrusion", "Unregistered person detected")
-            self._capture_evidence()
+            image_url, media_path = self._capture_evidence()
+            self.report(
+                "Intrusion",
+                "Unregistered person detected",
+                image_url=image_url,
+                media_path=media_path,
+            )
             self._notify_sms()
 
         firmware._on_event = on_event
@@ -64,11 +69,18 @@ class CloudSync:
         return self
 
     def _capture_evidence(self):
+        """Capture a snapshot, upload if online. Returns (image_url, media_path)."""
         if self.media is None:
-            return
+            return None, None
         snap = self.media.snapshot()
-        if snap:
-            print("[cloud] snapshot saved: %s" % snap)
+        if not snap:
+            return None, None
+        ok, object_key = self.client.upload_media(str(snap))
+        if ok:
+            print("[cloud] snapshot uploaded: %s" % object_key)
+            return object_key, None
+        print("[cloud] snapshot saved locally (offline): %s" % snap)
+        return None, str(snap)
 
     def _notify_sms(self):
         if self.gsm is None or not self.contacts:
@@ -82,10 +94,10 @@ class CloudSync:
         except Exception as e:
             print("[cloud] SMS error:", e)
 
-    def report(self, event_type, title, details="", image_url=None):
+    def report(self, event_type, title, details="", image_url=None, media_path=None):
         ok, _body = self.client.send_event(event_type, title, details, image_url)
         if not ok:
-            self.queue.enqueue(event_type, title, details, image_url)
+            self.queue.enqueue(event_type, title, details, image_url, media_path)
             print("[cloud] event queued (offline): %s" % title)
         return ok
 
