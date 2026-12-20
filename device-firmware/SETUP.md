@@ -8,12 +8,18 @@ setup access point and serves a captive portal.
 
 1. On boot, the `rentsecure-setup` watcher (`setup_ap.py`) waits ~45 s for a
    Wi-Fi connection.
-2. If still offline, it starts `hostapd` + `dnsmasq` (AP `RentSecure-Setup`) and
-   the captive portal (`setup_server.py` on port 8081).
+2. If the Pi is still **not connected to any Wi-Fi network**, it starts
+   `hostapd` + `dnsmasq` (AP `RentSecure-Setup`) and the captive portal
+   (`setup_server.py` on port 8081).
 3. The user's phone connects to `RentSecure-Setup`, opens `http://192.168.4.1:8081/`,
    picks their Wi-Fi, and enters the password. The same page shows the pairing QR.
 4. The portal releases the AP and connects via NetworkManager (`nmcli`).
-5. Once online, the watcher stops the AP + portal automatically.
+5. Once the Pi is associated to Wi-Fi again, the watcher stops the AP + portal.
+
+*Note:* "connected to Wi-Fi but no internet" (router WAN down) does **not**
+trigger the AP — that's an internet outage, not a re-provision situation. The
+watcher only broadcasts the AP when the Pi has no Wi-Fi association at all
+(first boot, moved home, or the saved network is gone).
 
 ## One-time install (already run on the reference Pi)
 

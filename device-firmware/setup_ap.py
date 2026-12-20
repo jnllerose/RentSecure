@@ -61,15 +61,17 @@ def stop_portal():
 def main():
     time.sleep(GRACE_SEC)
     while True:
-        online = wifi.is_online()
-        if online:
+        if wifi.is_associated():
+            # Connected to a Wi-Fi network (even if its internet is down), so
+            # we are NOT in re-provision mode. Keep the AP off.
             if _ap_active():
                 stop_portal()
                 stop_ap()
-                print("[setup] online — AP + portal stopped")
+                print("[setup] associated to Wi-Fi — AP + portal stopped")
         else:
+            # Not connected to any Wi-Fi (first boot / moved / network gone).
             if not _ap_active():
-                print("[setup] offline — starting AP '%s' + portal" % AP_SSID)
+                print("[setup] not connected to Wi-Fi — starting AP '%s' + portal" % AP_SSID)
                 start_ap()
                 time.sleep(2)
                 start_portal()

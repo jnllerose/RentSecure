@@ -58,3 +58,13 @@ def current_ssid():
     except Exception:
         pass
     return None
+
+
+def is_associated():
+    """Return True if the Pi is connected to a Wi-Fi network (any network).
+
+    This is different from is_online(): the Pi can be associated to Wi-Fi but
+    have no internet (router WAN down). We only want to re-provision when the
+    Pi is NOT associated at all (saved network gone / moved homes).
+    """
+    return current_ssid() is not None
