@@ -2,10 +2,15 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from .. import auth
 from ..database import get_db
 from ..schemas import ContactCreate, ContactOut, ContactUpdate
 
-router = APIRouter(prefix="/api/contacts", tags=["contacts"])
+router = APIRouter(
+    prefix="/api/contacts",
+    tags=["contacts"],
+    dependencies=[Depends(auth.get_current_user)],
+)
 
 MAX_CONTACTS = 5  # same limit enforced by the mobile app
 

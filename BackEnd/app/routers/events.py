@@ -3,10 +3,15 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from .. import auth
 from ..database import get_db, get_service_user_id
 from ..schemas import EventCreate, EventOut, EventType
 
-router = APIRouter(prefix="/api/events", tags=["events"])
+router = APIRouter(
+    prefix="/api/events",
+    tags=["events"],
+    dependencies=[Depends(auth.get_current_user)],
+)
 
 
 def utc_now() -> str:

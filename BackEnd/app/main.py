@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware  # pyright: ignore[reportMiss
 
 from . import config
 from .database import init_db
-from .routers import contacts, device, events, settings
+from .routers import auth, contacts, device, devices, events, settings
 
 
 @asynccontextmanager
@@ -16,7 +16,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="RentSecure API",
-    description="Backend for the RentSecure rental-room security app and its Orange Pi device.",
+    description="Backend for the RentSecure rental-room security app and its Raspberry Pi device.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -28,6 +28,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
+app.include_router(devices.router)
 app.include_router(events.router)
 app.include_router(contacts.router)
 app.include_router(settings.router)

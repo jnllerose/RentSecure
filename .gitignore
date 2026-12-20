@@ -3,6 +3,8 @@
 
 # Dependencies
 node_modules/
+.venv/
+venv/
 
 # Runtime SQLite data (keep database/schema.sql tracked)
 /database/*.db*

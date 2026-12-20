@@ -97,3 +97,52 @@ class DeviceStatusOut(BaseModel):
 
 class HeartbeatIn(BaseModel):
     firmware: str | None = Field(default=None, max_length=50)
+
+
+# ---------- Auth ----------
+class UserRegister(BaseModel):
+    full_name: str = Field(min_length=1, max_length=100)
+    phone: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("full_name", "phone")
+    @classmethod
+    def strip_value(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def valid_phone(cls, value: str) -> str:
+        digits = [c for c in value if c.isdigit()]
+        if not 7 <= len(digits) <= 15:
+            raise ValueError("phone number must contain 7 to 15 digits")
+        return value
+
+
+class UserLogin(BaseModel):
+    phone: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+# ---------- Devices ----------
+class DeviceRegister(BaseModel):
+    name: str = Field(default="", max_length=100)
+
+
+class DeviceOut(BaseModel):
+    device_id: str
+    name: str
+    owner_user_id: int | None = None
+    created_at: str | None = None
+
+
+class DeviceProvisioned(DeviceOut):
+    secret: str  # returned once at provisioning time

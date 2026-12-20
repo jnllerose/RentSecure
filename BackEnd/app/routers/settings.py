@@ -2,10 +2,15 @@ import sqlite3
 
 from fastapi import APIRouter, Depends
 
+from .. import auth
 from ..database import get_db
 from ..schemas import SettingsOut, SettingsUpdate
 
-router = APIRouter(prefix="/api/settings", tags=["settings"])
+router = APIRouter(
+    prefix="/api/settings",
+    tags=["settings"],
+    dependencies=[Depends(auth.get_current_user)],
+)
 
 # Keys stored in the shared DATABASE app_settings table.
 DEFAULTS: dict[str, str] = {

@@ -50,3 +50,12 @@ CREATE TABLE IF NOT EXISTS device_state (
 
 INSERT OR IGNORE INTO device_state (id, last_seen, firmware, mode)
 VALUES (1, NULL, NULL, NULL);
+
+CREATE TABLE IF NOT EXISTS devices (
+    device_id TEXT PRIMARY KEY,
+    secret_hash TEXT NOT NULL,
+    owner_user_id INTEGER,
+    name TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (owner_user_id) REFERENCES users(user_id) ON DELETE SET NULL
+);

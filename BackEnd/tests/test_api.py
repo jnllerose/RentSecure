@@ -10,8 +10,6 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-KEY = {"X-API-Key": "test-key"}
-
 
 def test_backend_default_uses_database_folder(monkeypatch):
     monkeypatch.delenv("DATABASE_PATH", raising=False)
@@ -95,13 +93,20 @@ def test_legacy_contacts_database_migrates_and_accepts_phone(tmp_path, monkeypat
     from app.main import app
 
     with TestClient(app) as legacy_client:
-        existing = legacy_client.get("/api/contacts")
+        token = legacy_client.post(
+            "/api/auth/register",
+            json={"full_name": "Test User", "phone": "09123456789", "password": "password123"},
+        ).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        existing = legacy_client.get("/api/contacts", headers=headers)
         assert existing.status_code == 200
         assert existing.json()[0]["phone"] == "09123456789"
 
         added = legacy_client.post(
             "/api/contacts",
             json={"name": "New contact", "phone": "+63 917 123 4567"},
+            headers=headers,
         )
         assert added.status_code == 201
         assert added.json()["phone"] == "+63 917 123 4567"
@@ -118,21 +123,113 @@ def test_legacy_contacts_database_migrates_and_accepts_phone(tmp_path, monkeypat
     assert {"id", "name", "phone"}.issubset(legacy_columns)
 
 
+class AuthedClient:
+    """Wraps TestClient and adds the Bearer token to requests that don't supply headers."""
+
+    def __init__(self, client, headers):
+        self._client = client
+        self._headers = headers
+
+    def _request(self, method, *args, **kwargs):
+        kwargs.setdefault("headers", self._headers)
+        return getattr(self._client, method)(*args, **kwargs)
+
+    def get(self, *a, **kw):
+        return self._request("get", *a, **kw)
+
+    def post(self, *a, **kw):
+        return self._request("post", *a, **kw)
+
+    def put(self, *a, **kw):
+        return self._request("put", *a, **kw)
+
+    def delete(self, *a, **kw):
+        return self._request("delete", *a, **kw)
+
+
 @pytest.fixture()
 def client(monkeypatch):
     tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
     tmp.close()
     monkeypatch.setenv("DATABASE_PATH", tmp.name)
     monkeypatch.setenv("DEVICE_API_KEY", "test-key")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
     from app.main import app
 
-    with TestClient(app) as c:
-        yield c
+    with TestClient(app) as raw:
+        reg = raw.post(
+            "/api/auth/register",
+            json={"full_name": "Test User", "phone": "09123456789", "password": "password123"},
+        )
+        assert reg.status_code == 201, reg.text
+        token = reg.json()["access_token"]
+        yield AuthedClient(raw, {"Authorization": f"Bearer {token}"})
     os.unlink(tmp.name)
+
+
+@pytest.fixture()
+def device_headers(client):
+    r = client.post("/api/devices", json={"name": "Test Device"})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    return {"X-Device-Id": d["device_id"], "X-Device-Key": d["secret"]}
 
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_auth_register_login_and_duplicate(client):
+    # The fixture already registered 09123456789; a duplicate must conflict.
+    dup = client.post(
+        "/api/auth/register",
+        json={"full_name": "Another", "phone": "09123456789", "password": "password123"},
+    )
+    assert dup.status_code == 409
+
+    # Login with the fixture's credentials returns a token.
+    ok = client.post(
+        "/api/auth/login",
+        json={"phone": "09123456789", "password": "password123"},
+    )
+    assert ok.status_code == 200 and ok.json()["access_token"]
+
+    # Wrong password is rejected.
+    bad = client.post(
+        "/api/auth/login",
+        json={"phone": "09123456789", "password": "wrong-password"},
+    )
+    assert bad.status_code == 401
+
+
+def test_devices_provision_list_and_delete(client):
+    r = client.post("/api/devices", json={"name": "Front Door"})
+    assert r.status_code == 201
+    d = r.json()
+    assert d["device_id"] and d["secret"] and d["name"] == "Front Door"
+    assert d["owner_user_id"] is not None
+
+    listed = client.get("/api/devices").json()
+    assert any(dev["device_id"] == d["device_id"] for dev in listed)
+
+    assert client.delete(f"/api/devices/{d['device_id']}").status_code == 204
+    assert client.delete(f"/api/devices/{d['device_id']}").status_code == 404
+
+
+def test_unauthenticated_requests_are_rejected(monkeypatch):
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    monkeypatch.setenv("DATABASE_PATH", tmp.name)
+    monkeypatch.setenv("DEVICE_API_KEY", "test-key")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    from app.main import app
+
+    with TestClient(app) as raw:
+        assert raw.get("/api/contacts").status_code == 401
+        assert raw.get("/api/events").status_code == 401
+        assert raw.get("/api/settings").status_code == 401
+        assert raw.get("/api/mode").status_code == 401
+    os.unlink(tmp.name)
 
 
 def test_events_crud_and_filter(client):
@@ -236,16 +333,18 @@ def test_settings_defaults_and_update(client):
     assert client.put("/api/settings", json={"acknowledgment_seconds": 1}).status_code == 422
 
 
-def test_mode_and_device_flow(client):
+def test_mode_and_device_flow(client, device_headers):
     assert client.get("/api/mode").json() == {"mode": None}
     assert client.get("/api/device/status").json()["status"] == "Unknown"
     assert client.put("/api/mode", json={"mode": "Away"}).json() == {"mode": "Away"}
 
-    # Device endpoints require the API key
+    # Device endpoints require per-device credentials
     assert client.post("/api/device/heartbeat", json={}).status_code == 401
-    assert client.post("/api/device/heartbeat", json={}, headers={"X-API-Key": "bad"}).status_code == 401
+    assert client.post(
+        "/api/device/heartbeat", json={}, headers={"X-Device-Key": "bad"}
+    ).status_code == 401
 
-    hb = client.post("/api/device/heartbeat", json={"firmware": "1.0.2"}, headers=KEY)
+    hb = client.post("/api/device/heartbeat", json={"firmware": "1.0.2"}, headers=device_headers)
     assert hb.status_code == 200 and hb.json() == {"mode": "Away"}
     status = client.get("/api/device/status").json()
     assert status["status"] == "Online" and status["firmware"] == "1.0.2"
@@ -253,13 +352,13 @@ def test_mode_and_device_flow(client):
     ev = client.post(
         "/api/device/events",
         json={"type": "Intrusion", "title": "Door opened", "details": "front door"},
-        headers=KEY,
+        headers=device_headers,
     )
     assert ev.status_code == 201
     assert client.get("/api/events").json()[0]["title"] == "Door opened"
 
 
-def test_device_goes_offline(client, monkeypatch):
-    client.post("/api/device/heartbeat", json={}, headers=KEY)
+def test_device_goes_offline(client, device_headers, monkeypatch):
+    client.post("/api/device/heartbeat", json={}, headers=device_headers)
     monkeypatch.setenv("DEVICE_OFFLINE_AFTER_SECONDS", "-1")
     assert client.get("/api/device/status").json()["status"] == "Offline"

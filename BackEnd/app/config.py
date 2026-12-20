@@ -33,10 +33,6 @@ def database_path() -> str:
     return str(path)
 
 
-def device_api_key() -> str:
-    return os.environ.get("DEVICE_API_KEY", "change-me")
-
-
 def cors_origins() -> list[str]:
     raw = os.environ.get("CORS_ORIGINS", "*")
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
@@ -44,3 +40,11 @@ def cors_origins() -> list[str]:
 
 def offline_after_seconds() -> int:
     return int(os.environ.get("DEVICE_OFFLINE_AFTER_SECONDS", "60"))
+
+
+def jwt_secret() -> str:
+    return os.environ.get("JWT_SECRET", "change-me")
+
+
+def jwt_expiry_minutes() -> int:
+    return int(os.environ.get("JWT_EXPIRY_MINUTES", "1440"))
