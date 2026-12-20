@@ -1,0 +1,19 @@
+# Device firmware — runtime artifacts (not tracked)
+__pycache__/
+*.py[cod]
+
+# Trained models, face data, and captured media
+training/
+models/
+yolov8n_ncnn_model/
+snapshots/
+*.pt
+*.onnx
+*.wav
+*.jpg
+*.jpeg
+*.png
+*.mp4
+
+# Local config / secrets
+.env

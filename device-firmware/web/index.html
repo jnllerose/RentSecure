@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RentSecure — Sensor &amp; AI Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --card: #1a2130;
+    --border: #2a3448;
+    --text: #e6ecf5;
+    --muted: #8fa0b8;
+    --accent: #4da3ff;
+    --ok: #2ecc71;
+    --warn: #f1c40f;
+    --err: #e74c3c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 20px;
+  }
+  header { margin-bottom: 14px; }
+  header h1 { margin: 0 0 4px; font-size: 20px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  #status { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 14px; color: var(--accent); display: flex; justify-content: space-between; align-items: center; }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #2a3448; color: var(--muted); font-weight: 500; }
+  .badge.on { background: rgba(46,204,113,.2); color: var(--ok); }
+  .badge.loading { background: rgba(241,196,15,.2); color: var(--warn); }
+  .badge.err { background: rgba(231,76,60,.2); color: var(--err); }
+  .state-badge { display: inline-block; padding: 10px 14px; border-radius: 8px; font-size: 15px; font-weight: 700; background: #2a3448; border: 1px solid var(--border); color: var(--muted); }
+  .state-badge.open { background: rgba(231,76,60,.2); color: var(--err); border-color: var(--err); }
+  .state-badge.closed { background: rgba(46,204,113,.2); color: var(--ok); border-color: var(--ok); }
+  .camera { grid-column: 1 / -1; }
+  .camera img { width: 100%; max-height: 480px; object-fit: contain; background: #000; border-radius: 6px; }
+  canvas { image-rendering: pixelated; border-radius: 6px; background: #000; }
+  .stats { margin-top: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meter { height: 16px; background: #000; border-radius: 6px; overflow: hidden; }
+  .meter-fill { height: 100%; width: 0%; background: var(--ok); transition: width .15s; }
+  .meter-fill.mid { background: var(--warn); }
+  .meter-fill.hot { background: var(--err); }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; align-items: center; }
+  button, a.btn {
+    background: #2a3448; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 11px; cursor: pointer; font-size: 13px; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  button:hover, a.btn:hover { background: #33405a; }
+  button.active { background: var(--accent); color: #00162e; border-color: var(--accent); font-weight: 600; }
+  button.danger { background: #4a2328; border-color: #6e3139; }
+  button.danger:hover { background: #632c33; }
+  input[type="text"], input[type="number"], input:not([type]) {
+    background: #0f1420; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 10px; font-size: 13px; flex: 1; min-width: 110px;
+  }
+  input[type="file"] { font-size: 12px; color: var(--muted); max-width: 100%; }
+  label.chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
+  label.field { font-size: 11px; color: var(--muted); display: block; margin: 6px 0 3px; }
+  .result {
+    background: #0b0f18; border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+    color: #b8c7dd; margin: 6px 0 0; min-height: 20px; max-height: 220px; overflow: auto;
+  }
+  .list { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .list-item {
+    display: flex; justify-content: space-between; align-items: center;
+    background: #0f1420; border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 10px; font-size: 12px;
+  }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>RentSecure — Sensor &amp; AI Dashboard</h1>
+  <div class="sub">Live sensors, NCNN YOLO person detection, face dataset + LBPH model import, and Whisper “help” alert.</div>
+</header>
+<div id="status">checking sensors…</div>
+
+<main class="grid">
+  <section class="card camera">
+    <h2>
+      <span>Camera — OV5647 (live stream)</span>
+      <span id="cam-badges" style="display:flex;gap:6px;">
+        <span id="yolo-badge" class="badge">YOLO: off</span>
+        <span id="face-badge" class="badge">Face: off</span>
+      </span>
+    </h2>
+    <div class="btn-row">
+      <button id="yolo-toggle">YOLO Person Detection (NCNN): OFF</button>
+      <button id="face-toggle">Face Recognition: OFF</button>
+      <span id="ai-stats" class="stats" style="margin:0;"></span>
+    </div>
+    <img id="cam" src="/stream" alt="camera stream">
+    <div class="hint">AI toggles default to OFF and unload models when turned off to save RAM on the Pi 4B (2 GB).</div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Face Data Collection</span>
+      <span id="dataset-total" class="badge">0 imgs</span>
+    </h2>
+    <div class="btn-row">
+      <input id="face-name" placeholder="owner name (e.g. alice)">
+      <button id="face-capture">Capture</button>
+      <button id="face-auto">Auto x10</button>
+    </div>
+    <div class="btn-row">
+      <a class="btn" href="/api/face/dataset/download">Download ZIP</a>
+    </div>
+    <div id="face-capture-msg" class="stats">—</div>
+    <div id="face-dataset-list" class="list"></div>
+    <div class="hint">Download the ZIP, then train on your main machine: <code>train_face.py --zip face_dataset.zip --eval</code></div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Face Recognition Model (LBPH)</span>
+      <span id="model-badge" class="badge">no model</span>
+    </h2>
+    <label class="field">Trained model (.yml)</label>
+    <input id="model-file" type="file" accept=".yml,.yaml">
+    <label class="field">Labels file (.json, optional)</label>
+    <input id="labels-file" type="file" accept=".json">
+    <div class="btn-row" style="margin-top:8px;">
+      <button id="model-upload">Import Model</button>
+    </div>
+    <div class="btn-row">
+      <span style="font-size:12px;color:var(--muted);">Threshold (lower=stricter):</span>
+      <input id="face-thresh" type="number" min="10" max="200" step="1" value="75" style="max-width:74px;">
+      <button id="face-thresh-set">Set</button>
+    </div>
+    <div id="model-stats" class="result">—</div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Voice SOS — Whisper (“help”)</span>
+      <span id="voice-badge" class="badge">off</span>
+    </h2>
+    <div class="btn-row">
+      <button id="voice-toggle">Whisper Voice Detection: OFF</button>
+      <button id="voice-test">Test Buzzer Alert</button>
+    </div>
+    <div class="btn-row">
+      <label class="chk"><input id="voice-buzzer" type="checkbox" checked> Trigger buzzer (active-LOW) on “help”</label>
+    </div>
+    <div id="voice-stats" class="result">—</div>
+    <div class="hint">Uses Whisper <code>tiny.en</code> (int8, 2 threads) with an RMS silence gate to keep Pi CPU/RAM low.</div>
+  </section>
+
+  <section class="card">
+    <h2>Thermal — AMG8833 (8×8)</h2>
+    <canvas id="thermal"></canvas>
+    <div id="thermal-stats" class="stats">—</div>
+  </section>
+
+  <section class="card">
+    <h2>Microphone — INMP441</h2>
+    <div class="meter"><div id="mic-bar" class="meter-fill"></div></div>
+    <div id="mic-stats" class="stats">—</div>
+    <div class="hint">Shared single ALSA stream for both the level meter and Whisper voice detection.</div>
+  </section>
+
+  <section class="card">
+    <h2>Status LEDs</h2>
+    <div class="btn-row">
+      <button id="led-red">Red</button>
+      <button id="led-green">Green</button>
+      <button id="led-yellow">Yellow</button>
+    </div>
+    <div class="hint">Click to toggle on/off.</div>
+  </section>
+
+  <section class="card">
+    <h2>Buzzer <span class="badge">active-LOW</span></h2>
+    <div class="btn-row">
+      <button id="buz-on">Sound (LOW)</button>
+      <button id="buz-off">Silence (HIGH)</button>
+      <button id="buz-chirp">Chirp</button>
+    </div>
+    <div class="hint">Configured as active-LOW in <code>config.py</code>: GPIO LOW sounds, GPIO HIGH silences.</div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Reed Switch — Door</span>
+      <span id="reed-badge" class="badge">—</span>
+    </h2>
+    <div id="reed-indicator" class="state-badge">—</div>
+    <div class="hint">NO reed on GPIO 4 (pin 7): door closed = LOW, door open / wire cut = HIGH.</div>
+  </section>
+
+  <section class="card">
+    <h2>GSM — A7670C</h2>
+    <div class="btn-row">
+      <button id="gsm-check">Run AT check</button>
+    </div>
+    <div class="btn-row">
+      <input id="gsm-num" placeholder="09XXXXXXXXX">
+      <button id="gsm-send">Send test SMS</button>
+    </div>
+    <pre id="gsm-result" class="result">—</pre>
+  </section>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+
+  async function post(url) {
+    const r = await fetch(url, { method: 'POST' });
+    return r.json();
+  }
+
+  // --- sensor availability ---
+  async function pollStatus() {
+    try {
+      const d = await (await fetch('/api/status')).json();
+      const parts = [
+        'camera: ' + (d.camera ? 'OK' : 'missing'),
+        'thermal: ' + (d.thermal ? 'OK' : 'missing'),
+        'mic: ' + (d.mic ? 'OK' : 'missing'),
+        'gsm: ' + (d.gsm ? 'OK' : 'missing'),
+        'buzzer: ' + (d.buzzer_active_high ? 'active-HIGH' : 'active-LOW'),
+      ];
+      $('status').textContent = parts.join('   ·   ');
+    } catch (e) { $('status').textContent = 'dashboard unreachable'; }
+  }
+
+  // --- YOLO NCNN toggle ---
+  let yoloEnabled = false;
+  $('yolo-toggle').addEventListener('click', async () => {
+    const d = await post('/api/yolo/toggle?enabled=' + (!yoloEnabled));
+    renderYolo(d);
+  });
+
+  function renderYolo(d) {
+    yoloEnabled = !!d.enabled;
+    const btn = $('yolo-toggle');
+    const badge = $('yolo-badge');
+    btn.classList.toggle('active', yoloEnabled);
+    btn.textContent = 'YOLO Person Detection (NCNN): ' + (yoloEnabled ? 'ON' : 'OFF');
+    if (d.error) { badge.className = 'badge err'; badge.textContent = 'YOLO: err'; }
+    else if (d.loading) { badge.className = 'badge loading'; badge.textContent = 'YOLO: loading…'; }
+    else if (yoloEnabled) {
+      badge.className = 'badge on';
+      badge.textContent = 'YOLO: ' + d.people_count + ' person' + (d.people_count === 1 ? '' : 's') + (d.latency_ms ? ' (' + d.latency_ms + 'ms)' : '');
+    } else { badge.className = 'badge'; badge.textContent = 'YOLO: off'; }
+    if (d.error) $('ai-stats').textContent = 'YOLO error: ' + d.error;
+  }
+
+  async function pollYolo() {
+    try { renderYolo(await (await fetch('/api/yolo')).json()); } catch (e) {}
+  }
+
+  // --- Face Recognition toggle & model import ---
+  let faceEnabled = false;
+  $('face-toggle').addEventListener('click', async () => {
+    const r = await fetch('/api/face/toggle?enabled=' + (!faceEnabled), { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok && d.error) { $('model-stats').textContent = 'Error: ' + d.error; return; }
+    renderFaceModel(d);
+  });
+
+  function renderFaceModel(d) {
+    faceEnabled = !!d.enabled;
+    const btn = $('face-toggle');
+    const badge = $('face-badge');
+    const mb = $('model-badge');
+    btn.classList.toggle('active', faceEnabled);
+    btn.textContent = 'Face Recognition: ' + (faceEnabled ? 'ON' : 'OFF');
+
+    if (d.model_loaded) {
+      mb.className = 'badge on';
+      mb.textContent = 'loaded';
+    } else {
+      mb.className = 'badge';
+      mb.textContent = 'no model';
+    }
+    if (d.error) { badge.className = 'badge err'; badge.textContent = 'Face: err'; }
+    else if (faceEnabled) {
+      const names = (d.results || []).map(x => x.name + '(' + x.distance + ')').join(', ');
+      badge.className = 'badge on';
+      badge.textContent = 'Face: ' + (names || 'scanning');
+    } else { badge.className = 'badge'; badge.textContent = 'Face: off'; }
+
+    const lbls = d.labels ? Object.entries(d.labels).map(([k, v]) => k + ':' + v).join(', ') : '';
+    const lines = [];
+    lines.push('Loaded: ' + (d.model_loaded ? 'YES' : 'NO') + (d.model_size ? ' (' + Math.round(d.model_size / 1024) + ' KB)' : ''));
+    if (lbls) lines.push('Labels: ' + lbls);
+    if (d.model_mtime) lines.push('Updated: ' + d.model_mtime);
+    lines.push('Threshold: ' + d.threshold);
+    if (d.error) lines.push('Error: ' + d.error);
+    $('model-stats').textContent = lines.join('\n');
+    if (document.activeElement !== $('face-thresh')) $('face-thresh').value = d.threshold;
+  }
+
+  async function pollFaceModel() {
+    try { renderFaceModel(await (await fetch('/api/face/model')).json()); } catch (e) {}
+  }
+
+  $('model-upload').addEventListener('click', async () => {
+    const mf = $('model-file').files[0];
+    if (!mf) { $('model-stats').textContent = 'Choose a .yml model file first.'; return; }
+    const fd = new FormData();
+    fd.append('model', mf);
+    const lf = $('labels-file').files[0];
+    if (lf) fd.append('labels', lf);
+    $('model-stats').textContent = 'Uploading & validating model…';
+    const r = await fetch('/api/face/model', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { $('model-stats').textContent = 'Import failed: ' + (d.error || 'unknown'); return; }
+    renderFaceModel(d.state);
+  });
+
+  $('face-thresh-set').addEventListener('click', async () => {
+    const v = encodeURIComponent($('face-thresh').value);
+    renderFaceModel(await post('/api/face/threshold?value=' + v));
+  });
+
+  // --- Face Data Collection ---
+  async function refreshDataset() {
+    try {
+      const d = await (await fetch('/api/face/dataset')).json();
+      $('dataset-total').textContent = d.total + ' img' + (d.total === 1 ? '' : 's');
+      const list = $('face-dataset-list');
+      list.innerHTML = '';
+      (d.people || []).forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        const span = document.createElement('span');
+        span.textContent = p.name + ' — ' + p.count + ' photo' + (p.count === 1 ? '' : 's');
+        const del = document.createElement('button');
+        del.className = 'danger';
+        del.textContent = 'Delete';
+        del.addEventListener('click', async () => {
+          if (!confirm('Delete all photos for "' + p.name + '"?')) return;
+          await fetch('/api/face/dataset/' + encodeURIComponent(p.name), { method: 'DELETE' });
+          refreshDataset();
+        });
+        row.appendChild(span);
+        row.appendChild(del);
+        list.appendChild(row);
+      });
+    } catch (e) {}
+  }
+
+  async function captureOne() {
+    const name = $('face-name').value.trim();
+    if (!name) { $('face-capture-msg').textContent = 'Enter a name first (e.g. alice).'; return null; }
+    const r = await fetch('/api/face/capture?name=' + encodeURIComponent(name), { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { $('face-capture-msg').textContent = 'Error: ' + (d.error || 'failed'); return null; }
+    $('face-capture-msg').textContent =
+      'Saved ' + d.file + ' (#' + d.count + ') — ' + (d.face_detected ? 'face detected ✓' : 'no face detected!');
+    refreshDataset();
+    return d;
+  }
+
+  $('face-capture').addEventListener('click', captureOne);
+
+  let autoBusy = false;
+  $('face-auto').addEventListener('click', async () => {
+    if (autoBusy) return;
+    const name = $('face-name').value.trim();
+    if (!name) { $('face-capture-msg').textContent = 'Enter a name first (e.g. alice).'; return; }
+    autoBusy = true;
+    $('face-auto').textContent = 'Capturing…';
+    for (let i = 0; i < 10; i++) {
+      const res = await captureOne();
+      if (!res) break;
+      await new Promise(r => setTimeout(r, 800));
+    }
+    $('face-auto').textContent = 'Auto x10';
+    autoBusy = false;
+  });
+
+  // --- Whisper Voice Detection ---
+  let voiceEnabled = false;
+  $('voice-toggle').addEventListener('click', async () => {
+    const r = await fetch('/api/voice/toggle?enabled=' + (!voiceEnabled), { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok && d.error) { $('voice-stats').textContent = 'Error: ' + d.error; return; }
+    renderVoice(d);
+  });
+
+  $('voice-buzzer').addEventListener('change', async (e) => {
+    renderVoice(await post('/api/voice/buzzer?enabled=' + e.target.checked));
+  });
+
+  $('voice-test').addEventListener('click', () => post('/api/voice/test-trigger'));
+
+  function renderVoice(d) {
+    voiceEnabled = !!d.enabled;
+    const btn = $('voice-toggle');
+    const badge = $('voice-badge');
+    btn.classList.toggle('active', voiceEnabled);
+    btn.textContent = 'Whisper Voice Detection: ' + (voiceEnabled ? 'ON' : 'OFF');
+    $('voice-buzzer').checked = !!d.trigger_buzzer;
+    if (d.error) { badge.className = 'badge err'; badge.textContent = 'error'; }
+    else if (d.loading) { badge.className = 'badge loading'; badge.textContent = 'loading model…'; }
+    else if (d.busy) { badge.className = 'badge loading'; badge.textContent = 'transcribing…'; }
+    else if (voiceEnabled) { badge.className = 'badge on'; badge.textContent = 'listening'; }
+    else { badge.className = 'badge'; badge.textContent = 'off'; }
+
+    const lines = [
+      'Backend: ' + (d.backend || 'not loaded') + ' / ' + d.model,
+      'Phrases: ' + (d.phrases || []).join(', '),
+      'Last heard: ' + (d.last_heard || '—') + (d.last_heard_at ? ' @ ' + d.last_heard_at : '') + (d.last_latency_ms ? ' (' + d.last_latency_ms + 'ms)' : ''),
+      'Triggers: ' + d.trigger_count + (d.last_trigger ? ' (last: "' + d.last_trigger + '" @ ' + d.last_trigger_at + ')' : ''),
+    ];
+    if (d.error) lines.push('Error: ' + d.error);
+    $('voice-stats').textContent = lines.join('\n');
+  }
+
+  async function pollVoice() {
+    try { renderVoice(await (await fetch('/api/voice')).json()); } catch (e) {}
+  }
+
+  // --- LEDs (toggle) ---
+  const ledState = { red: false, green: false, yellow: false };
+  ['red', 'green', 'yellow'].forEach(color => {
+    const btn = $('led-' + color);
+    btn.addEventListener('click', async () => {
+      ledState[color] = !ledState[color];
+      const s = ledState[color] ? 'on' : 'off';
+      await post('/api/leds/' + color + '/' + s);
+      btn.classList.toggle('active', ledState[color]);
+    });
+  });
+
+  // --- buzzer ---
+  $('buz-on').addEventListener('click', () => post('/api/buzzer/on'));
+  $('buz-off').addEventListener('click', () => post('/api/buzzer/off'));
+  $('buz-chirp').addEventListener('click', () => post('/api/buzzer/chirp'));
+
+  // --- reed switch (door open/close) ---
+  async function pollReed() {
+    try {
+      const d = await (await fetch('/api/reed')).json();
+      const ind = $('reed-indicator');
+      const badge = $('reed-badge');
+      if (!d.available) {
+        ind.className = 'state-badge';
+        ind.textContent = d.error ? ('unavailable: ' + d.error) : 'unavailable';
+        badge.className = 'badge err';
+        badge.textContent = 'err';
+        return;
+      }
+      const open = d.door_open;
+      ind.className = 'state-badge ' + (open ? 'open' : 'closed');
+      ind.textContent = open ? 'DOOR OPEN' : 'DOOR CLOSED';
+      badge.className = open ? 'badge err' : 'badge on';
+      badge.textContent = open ? 'open' : 'closed';
+    } catch (e) {}
+  }
+
+  // --- GSM ---
+  $('gsm-check').addEventListener('click', async () => {
+    const out = $('gsm-result');
+    out.textContent = 'Running AT checks…';
+    const d = await (await fetch('/api/gsm/check')).json();
+    if (!d.ok) { out.textContent = 'Error: ' + (d.error || 'unknown'); return; }
+    out.textContent = d.results.map(r =>
+      '[' + r.cmd + '] ' + r.label + '\n  ' + (r.response || '(no response)') + '\n  -> ' + r.hint
+    ).join('\n\n');
+  });
+
+  $('gsm-send').addEventListener('click', async () => {
+    const out = $('gsm-result');
+    const num = $('gsm-num').value.trim();
+    if (!num) { out.textContent = 'Enter a phone number first.'; return; }
+    out.textContent = 'Sending SMS…';
+    const d = await (await fetch('/api/gsm/send?number=' + encodeURIComponent(num), { method: 'POST' })).json();
+    out.textContent = d.ok ? ('SMS response: ' + (d.response || '(none)')) : ('Error: ' + d.error);
+  });
+
+  // --- thermal heatmap ---
+  const canvas = $('thermal');
+  const ctx = canvas.getContext('2d');
+  const CELL = 26;
+  canvas.width = 8 * CELL;
+  canvas.height = 8 * CELL;
+
+  function tempColor(t, tmin, tmax) {
+    let v = (t - tmin) / (tmax - tmin);
+    v = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
+    const stops = [
+      [0.00, [10, 10, 60]],
+      [0.30, [0, 60, 255]],
+      [0.55, [255, 60, 200]],
+      [0.78, [255, 150, 20]],
+      [1.00, [255, 255, 160]],
+    ];
+    let lo = stops[0], hi = stops[stops.length - 1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      if (v >= stops[i][0] && v <= stops[i + 1][0]) { lo = stops[i]; hi = stops[i + 1]; break; }
+    }
+    const f = (v - lo[0]) / (hi[0] - lo[0]);
+    return 'rgb(' +
+      Math.round(lo[1][0] + (hi[1][0] - lo[1][0]) * f) + ',' +
+      Math.round(lo[1][1] + (hi[1][1] - lo[1][1]) * f) + ',' +
+      Math.round(lo[1][2] + (hi[1][2] - lo[1][2]) * f) + ')';
+  }
+
+  async function pollThermal() {
+    try {
+      const d = await (await fetch('/api/thermal')).json();
+      const stats = $('thermal-stats');
+      if (!d.available) { stats.textContent = 'Thermal: ' + (d.error || 'not found'); return; }
+      const tmin = d.min, tmax = Math.max(d.max, d.min + 0.5);
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          ctx.fillStyle = tempColor(d.pixels[r * 8 + c], tmin, tmax);
+          ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
+        }
+      }
+      stats.textContent = 'max ' + d.max + '°C · ambient ' + d.ambient + '°C · hot ' + d.hot_pixels + 'px · ref ' + d.thermistor + '°C';
+    } catch (e) {}
+  }
+
+  // --- mic level ---
+  async function pollMic() {
+    try {
+      const d = await (await fetch('/api/mic')).json();
+      const stats = $('mic-stats'), bar = $('mic-bar');
+      if (!d.available) { stats.textContent = 'Mic: ' + (d.error || 'unavailable'); return; }
+      const max = 6000;
+      const pct = Math.min(100, Math.round(d.rms / max * 100));
+      bar.style.width = pct + '%';
+      bar.className = 'meter-fill ' + (pct > 70 ? 'hot' : pct > 30 ? 'mid' : 'low');
+      stats.textContent = 'RMS ' + d.rms + ' · Peak ' + d.peak + ' (' + d.sample_rate + ' Hz)';
+    } catch (e) {}
+  }
+
+  pollStatus();
+  pollThermal();
+  pollMic();
+  pollReed();
+  pollYolo();
+  pollFaceModel();
+  pollVoice();
+  refreshDataset();
+  setInterval(pollThermal, 600);
+  setInterval(pollMic, 300);
+  setInterval(pollReed, 400);
+  setInterval(pollYolo, 750);
+  setInterval(pollFaceModel, 1500);
+  setInterval(pollVoice, 1500);
+  setInterval(pollStatus, 5000);
+</script>
+</body>
+</html>
