@@ -5,13 +5,12 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Adjust to where the repo is cloned on the Raspberry Pi.
-WorkingDirectory=/home/pi/RentSecure/device-firmware
-ExecStart=/usr/bin/python3 firmware.py
+# Paths for the reference Raspberry Pi (user "adminpi"). Adjust if your Pi differs.
+WorkingDirectory=/home/adminpi/RentSecure/device-firmware
+ExecStart=/home/adminpi/RentSecure/sensor-tests/venv/bin/python run.py --with-media
 Restart=always
 RestartSec=5
-# Adjust to the Pi's username.
-User=pi
+User=adminpi
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
