@@ -80,3 +80,18 @@ def firmware_url() -> str | None:
 
 def firmware_sha256() -> str | None:
     return os.environ.get("FIRMWARE_SHA256") or None
+
+
+def validate_security() -> None:
+    """Fail fast if security-critical settings are misconfigured."""
+    problems = []
+    secret = jwt_secret()
+    if len(secret) < 32:
+        problems.append(
+            "JWT_SECRET must be at least 32 characters (got %d). Generate one with: "
+            'python3 -c "import secrets; print(secrets.token_urlsafe(48))"' % len(secret)
+        )
+    if problems:
+        raise RuntimeError(
+            "Security configuration error:\n- " + "\n- ".join(problems)
+        )

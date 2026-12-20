@@ -2,11 +2,12 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from .. import auth, config, storage
 from ..database import get_db
+from ..limiter import limiter
 from ..models import Device, DeviceState
 from ..schemas import (
     DeviceStatusOut,
@@ -106,7 +107,8 @@ def device_status(db: Session = Depends(get_db)):
     response_model=ModeOut,
     dependencies=[Depends(require_device)],
 )
-def heartbeat(payload: HeartbeatIn, db: Session = Depends(get_db)):
+@limiter.limit("120/minute")
+def heartbeat(request: Request, payload: HeartbeatIn, db: Session = Depends(get_db)):
     """Device check-in. Returns the mode the device should currently run in."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
@@ -122,7 +124,8 @@ def heartbeat(payload: HeartbeatIn, db: Session = Depends(get_db)):
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_device)],
 )
-def device_event(payload: EventCreate, db: Session = Depends(get_db)):
+@limiter.limit("60/minute")
+def device_event(request: Request, payload: EventCreate, db: Session = Depends(get_db)):
     """Device reports an intrusion / voice SOS / status change."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
@@ -149,7 +152,9 @@ def firmware_info():
     response_model=PresignUploadOut,
     dependencies=[Depends(require_device)],
 )
+@limiter.limit("30/minute")
 def device_media_presign(
+    request: Request,
     payload: PresignUploadIn,
     device: dict = Depends(require_device),
 ):
@@ -175,7 +180,8 @@ def device_media_presign(
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_device)],
 )
-def device_events_batch(payload: EventBatchIn, db: Session = Depends(get_db)):
+@limiter.limit("30/minute")
+def device_events_batch(request: Request, payload: EventBatchIn, db: Session = Depends(get_db)):
     """Flush a batch of buffered events (offline queue)."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()

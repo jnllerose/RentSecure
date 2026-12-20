@@ -35,6 +35,14 @@ def test_schema_creates_contacts_table_without_extra_contact_fields(tmp_path, mo
     assert columns == ["id", "full_name", "contact_number", "created_at", "updated_at"]
 
 
+def test_security_requires_long_jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "short")
+    from app import config
+
+    with pytest.raises(RuntimeError):
+        config.validate_security()
+
+
 class AuthedClient:
     """Wraps TestClient and adds the Bearer token to requests that don't supply headers."""
 
@@ -65,7 +73,7 @@ def client(monkeypatch):
     tmp.close()
     monkeypatch.setenv("DATABASE_PATH", tmp.name)
     monkeypatch.setenv("DEVICE_API_KEY", "test-key")
-    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-0123456789-0123456789-0123456789")
     from app.database import reset_db
 
     reset_db()
@@ -325,7 +333,7 @@ def test_unauthenticated_requests_are_rejected(monkeypatch):
     tmp.close()
     monkeypatch.setenv("DATABASE_PATH", tmp.name)
     monkeypatch.setenv("DEVICE_API_KEY", "test-key")
-    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-0123456789-0123456789-0123456789")
     from app.database import reset_db
 
     reset_db()

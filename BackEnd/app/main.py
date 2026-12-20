@@ -13,6 +13,7 @@ from .routers import auth, contacts, device, devices, events, face, settings, up
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    config.validate_security()
     init_db()
     yield
 

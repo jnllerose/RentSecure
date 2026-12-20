@@ -58,7 +58,8 @@ def login(request: Request, payload: UserLogin, db: Session = Depends(get_db)):
 
 
 @router.post("/refresh", response_model=TokenOut)
-def refresh(payload: RefreshIn, db: Session = Depends(get_db)):
+@limiter.limit("60/minute")
+def refresh(request: Request, payload: RefreshIn, db: Session = Depends(get_db)):
     user_id, new_refresh = auth.rotate_refresh_token(db, payload.refresh_token)
     return TokenOut(
         access_token=auth.create_access_token(user_id),
@@ -67,6 +68,7 @@ def refresh(payload: RefreshIn, db: Session = Depends(get_db)):
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(payload: RefreshIn, db: Session = Depends(get_db)):
+@limiter.limit("60/minute")
+def logout(request: Request, payload: RefreshIn, db: Session = Depends(get_db)):
     auth.revoke_refresh_token(db, payload.refresh_token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
