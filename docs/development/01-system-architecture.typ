@@ -15,30 +15,7 @@ RentSecure is a three-tier system: a *device* (Raspberry Pi 4B), a *backend*
 detects and verifies entry locally; the backend is the shared source of truth;
 the app is the renter's control and notification surface.
 
-#v(0.5em)
-```text
-+---------------------+            +---------------------------+
-|   Mobile App (Expo) |   HTTPS    |  Backend (FastAPI, AWS)   |
-|   React Native      | ---------> |  Lightsail                |
-|  - register/login   |  Bearer    |  - JWT auth (argon2)      |
-|  - QR device pairing|   JWT      |  - devices/events/contacts|
-|  - arm/disarm       |            |  - settings / mode        |
-|  - events/contacts  |            |  - S3 media (presigned)   |
-|  - face status      |            |  - Alembic migrations     |
-+---------------------+            +-------------+-------------+
-                                               |  HTTPS
-                                               |  X-Device-Id + X-Device-Key
-                                   +-----------v-----------+
-                                   |  Device (Raspberry Pi) |
-                                   |  - reed / AMG8833      |
-                                   |  - OV5647 / INMP441    |
-                                   |  - GSM / buzzer / LEDs |
-                                   |  - firmware state mach |
-                                   |  - YOLO + LBPH + Whisper|
-                                   |  - offline queue       |
-                                   |  - AP + captive portal |
-                                   +-----------------------+
-```
+#image("diagrams/architecture.png", width: 100%)
 
 == 2. Component responsibilities
 

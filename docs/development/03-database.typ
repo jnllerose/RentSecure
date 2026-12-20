@@ -48,22 +48,4 @@ contacts, app_settings, device_state : standalone (service-wide)
 
 == 4. Relationship diagram
 
-#v(0.4em)
-```text
-            users
-           ┌──────────────────────────────┐
-           │ user_id (PK)                 │
-           │ full_name / phone_no / pwd   │
-           └──────┬──────────────┬────────┘
-                  │              │
-       owner_user_id          user_id
-                  │              │
-                  ▼              ▼
-             devices        refresh_tokens        broadcasts_events
-        ┌───────────────┐  ┌───────────────┐  ┌─────────────────────┐
-        │ device_id(PK) │  │ id(PK)        │  │ event_id(PK)        │
-        │ secret_hash   │  │ token_hash(U) │  │ user_id(FK→users)   │
-        │ face_status   │  │ expires_at    │  │ event_type/title    │
-        └───────────────┘  └───────────────┘  │ image_url/timestamp │
-                                              └─────────────────────┘
-```
+#image("diagrams/database-erd.png", width: 100%)

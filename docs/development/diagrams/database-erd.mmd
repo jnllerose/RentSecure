@@ -1,0 +1,50 @@
+erDiagram
+    USERS ||--o{ DEVICES : owns
+    USERS ||--o{ REFRESH_TOKENS : has
+    USERS ||--o{ BROADCASTS_EVENTS : has
+
+    USERS {
+        int user_id PK
+        string full_name
+        string phone_no UK
+        string password
+        string created_at
+    }
+    DEVICES {
+        string device_id PK
+        string secret_hash
+        int owner_user_id FK
+        string name
+        string face_status
+        int face_image_count
+    }
+    REFRESH_TOKENS {
+        int id PK
+        int user_id FK
+        string token_hash UK
+        string expires_at
+        string revoked_at
+    }
+    BROADCASTS_EVENTS {
+        int event_id PK
+        int user_id FK
+        string event_type
+        string title
+        string image_url
+        string timestamp
+    }
+    CONTACTS {
+        int id PK
+        string full_name
+        string contact_number
+    }
+    APP_SETTINGS {
+        string setting_key PK
+        string setting_value
+    }
+    DEVICE_STATE {
+        int id PK
+        string last_seen
+        string firmware
+        string mode
+    }

@@ -1,0 +1,10 @@
+flowchart TD
+    A["Boot"] --> B{"associated to Wi-Fi?"}
+    B -->|"no"| C["start AP 'RentSecure-Setup'"]
+    C --> D["serve portal :8081"]
+    D --> E["Wi-Fi form + pairing QR"]
+    E --> F["phone configures Wi-Fi"]
+    F --> G["app scans QR → fills identity"]
+    G --> H["release AP → nmcli connect"]
+    H --> I["associated → stop AP/portal"]
+    B -->|"yes"| J["normal operation"]

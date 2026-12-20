@@ -1,0 +1,15 @@
+flowchart TB
+    subgraph OnDevice["On-device (offline, default)"]
+        A1["capture_training.py"] --> A2["training/face/&lt;name&gt;/*.jpg"]
+        A2 --> A3["train_on_device.py"]
+        A3 --> A4["face_recognizer.yml + labels"]
+        A4 --> A5["report face_status → app badge"]
+    end
+    subgraph Cloud["Cloud (online backup)"]
+        B1["device uploads images → S3"]
+        B2["laptop downloads ZIP"]
+        B3["train_face.py"]
+        B4["upload model → S3"]
+        B5["device downloads model"]
+        B1 --> B2 --> B3 --> B4 --> B5
+    end

@@ -1,0 +1,7 @@
+sequenceDiagram
+    participant D as Device
+    participant B as Backend
+    D->>B: POST /api/device/heartbeat (firmware)
+    Note over B: update last_seen, read current mode
+    B-->>D: { mode: "Home" | "Away" }
+    Note over D: Away → arm(), Home → disarm()

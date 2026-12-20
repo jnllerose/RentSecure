@@ -1,0 +1,9 @@
+flowchart TD
+    A["event + snapshot captured"] --> B{"send_event ok?"}
+    B -->|"yes"| C["sent to backend"]
+    B -->|"no (offline)"| D["SQLite pending_events<br/>(event + media_path)"]
+    D --> E["connectivity returns"]
+    E --> F["upload media (presign → S3)"]
+    F --> G["POST /api/device/events/batch"]
+    G --> H["backend inserts all"]
+    H --> I["delete queue rows"]

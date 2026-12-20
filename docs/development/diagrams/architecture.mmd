@@ -1,0 +1,12 @@
+flowchart TB
+    App["Mobile App (Expo)<br/>React Native"]
+    Backend["Backend (FastAPI)<br/>AWS Lightsail"]
+    Device["Device (Raspberry Pi 4B)"]
+    DB[("PostgreSQL")]
+    S3[("S3 media")]
+
+    App -->|"HTTPS · Bearer JWT"| Backend
+    Backend -->|"HTTPS · X-Device-Id + Key"| Device
+    Backend --> DB
+    Backend --> S3
+    Device -->|"heartbeat · events · media<br/>face status · OTA"| Backend

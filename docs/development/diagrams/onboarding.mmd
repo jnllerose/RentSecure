@@ -1,0 +1,9 @@
+flowchart TD
+    A["Power on Pi"] --> B["AP 'RentSecure-Setup' + portal"]
+    B --> C["phone connects to AP"]
+    C --> D["configure Wi-Fi"]
+    C --> E["scan pairing QR"]
+    E --> F["app → Register device"]
+    F --> G["enroll face (capture + train)"]
+    G --> H["Devices tab: 'Face trained'"]
+    H --> I["add contacts → arm (Away)"]

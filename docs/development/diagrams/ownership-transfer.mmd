@@ -1,0 +1,6 @@
+flowchart TD
+    A["Old renter: Devices → Remove"] --> B["DELETE /api/devices/{id}"]
+    B --> C["Device: python3 reset.py"]
+    C --> D["wipes identity, face model,<br/>queue, training (keeps YOLO/Haar)"]
+    D --> E["hand device to new renter"]
+    E --> F["new renter re-runs onboarding<br/>(Wi-Fi → QR → face)"]

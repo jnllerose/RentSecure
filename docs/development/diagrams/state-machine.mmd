@@ -1,0 +1,12 @@
+stateDiagram-v2
+    [*] --> HOME
+    HOME --> EXIT_DELAY : arm (Away)
+    EXIT_DELAY --> AWAY : exit delay done
+    AWAY --> ENTRY_DELAY : door opens
+    ENTRY_DELAY --> VERIFYING : entry delay done
+    VERIFYING --> AWAY : face = owner
+    VERIFYING --> ALARM : face = unknown
+    ALARM --> AWAY : alarm duration
+    AWAY --> HOME : disarm (Home)
+    HOME --> ALARM : voice "help"
+    AWAY --> ALARM : voice "help"

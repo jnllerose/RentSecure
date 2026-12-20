@@ -1,0 +1,13 @@
+flowchart TD
+    A["Door opens (reed)"] --> B["ENTRY_DELAY"]
+    B --> C["VERIFYING"]
+    C --> D{"heat + person?"}
+    D -->|"no"| E["log only<br/>(filtered)"]
+    D -->|"yes"| F["capture + LBPH face match"]
+    F --> G{"face?"}
+    G -->|"owner"| H["log / stay disarmed"]
+    G -->|"unknown"| I["ALARM"]
+    I --> J["buzzer 60s + red LED"]
+    I --> K["snapshot/video → S3"]
+    I --> L["SMS escalation ≤5"]
+    I --> M["event → backend → app"]

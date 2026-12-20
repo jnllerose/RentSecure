@@ -10,31 +10,7 @@
 
 == 1. State machine
 
-#v(0.4em)
-```text
-          (disarm / Home)                (arm / Away + exit delay)
-     ┌───────────────────────────────────────────────────────────┐
-     ▼                                                           │
-  [ HOME ] ──exit_delay──▶ [ EXIT_DELAY ] ──done──▶ [ AWAY ]     │
-     ▲                                                 │         │
-     │                                           door opens      │
-     │                                                 ▼         │
-     │                                         [ ENTRY_DELAY ]   │
-     │                                                 │ done    │
-     │                                                 ▼         │
-     │                                         [ VERIFYING ] ────┘
-     │                                              │
-     │              ┌───────────────────────────────┤
-     │              │ face = owner                  │ face = unknown
-     │              ▼                               ▼
-     └────── (log / stay disarmed)            [ ALARM ]
-                                     buzzer + LED + snapshot + SMS
-                                              │ alarm_duration
-                                              ▼
-                                            [ AWAY ]
-
-  Voice "help" (any mode) ──────────────────▶ [ ALARM ]
-```
+#image("diagrams/state-machine.png", width: 100%)
 
 == 2. Trigger logic (sensor fusion)
 

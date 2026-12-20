@@ -10,58 +10,17 @@
 
 == 1. First-time onboarding (renter)
 
-#v(0.4em)
-```text
-  Power on Pi
-      │  no Wi-Fi association?
-      ▼
-  Broadcast AP "RentSecure-Setup" + portal :8081
-      │
-      ▼
-  Phone connects to AP → open http://192.168.4.1:8081/
-      │
-      ├─ configure Wi-Fi (scan → select → password)
-      │
-      └─ show pairing QR (device_id + secret)
-             │
-             ▼
-  App → Devices → "Scan QR Code" → auto-fill → Register
-             │
-             ▼
-  Enroll face:  capture_training.py → train_on_device.py
-             │
-             ▼
-  App Devices tab → "Face trained"
-             │
-             ▼
-  Add contacts → arm (Away) → protected
-```
+#image("diagrams/onboarding.png", width: 100%)
 
 == 2. Ownership transfer (moving out)
 
-#v(0.4em)
-```text
-  Old renter: App → Devices → Remove (DELETE /api/devices/{id})
-      │
-      ▼
-  Device: python3 reset.py
-      │   wipes .device_identity.json, face model, offline queue, training
-      │   (preserves YOLO + Haar cascade)
-      ▼
-  Hand device to new renter
-      │
-      ▼
-  New renter re-runs onboarding (Wi-Fi → QR → face)
-```
+#image("diagrams/ownership-transfer.png", width: 100%)
 
 == 3. Daily use
 
-#v(0.4em)
-```text
-  Home (disarmed)  ◀── app toggle ──▶  Away (armed)
-                                          │
-                                     door opens → verify → (owner | alarm)
-```
+Home (disarmed) and Away (armed) are toggled from the app. In Away mode,
+opening the door triggers verification; the result is either *owner* (no alarm)
+or *unknown* (alarm).
 
 == 4. Failure / recovery
 

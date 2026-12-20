@@ -23,74 +23,20 @@
 
 == 2. Alarm / intrusion flow
 
-#v(0.4em)
-```text
-Door opens (reed) ─▶ firmware ENTRY_DELAY ─▶ VERIFYING
-                                            │
-              ┌─────────────────────────────┤
-              │  AMG8833 heat?  +  YOLO person?
-              │        │                │
-              │      yes              yes
-              ▼        ▼                ▼
-        (no heat / no person)   capture + LBPH face match
-              │                        │
-              ▼                        ├─ owner ─▶ log / stay disarmed
-        log only (filtered)            └─ unknown ─▶ ALARM
-                                            │
-                                            ├─ buzzer (60 s) + red LED
-                                            ├─ snapshot/video → S3
-                                            ├─ SMS escalation (≤5, 30 s)
-                                            └─ event → backend → app
-```
+#image("diagrams/alarm-flow.png", width: 100%)
 
 == 3. Heartbeat and mode sync
 
-#v(0.4em)
-```text
-Device ──POST /api/device/heartbeat──▶ Backend
-  { firmware }                        (updates last_seen, reads mode)
-Device ◀──{ mode: "Home"|"Away" }────  Backend
-Device applies mode: Away → arm(), Home → disarm()
-```
+#image("diagrams/heartbeat.png", width: 100%)
 
 == 4. Offline queue (no internet)
 
-#v(0.4em)
-```text
-[event + snapshot captured]
-        │  send_event fails (offline)
-        ▼
-SQLite pending_events (event + media_path)
-        │  connectivity returns
-        ▼
-flush(): upload media (presign → S3) → object_key
-        │
-        ▼
-POST /api/device/events/batch  →  backend inserts all → delete queue rows
-```
+#image("diagrams/offline-queue.png", width: 100%)
 
 == 5. Face enrollment (two paths)
 
-#v(0.4em)
-```text
-On-device (offline, default):
-  capture_training.py ─▶ training/face/<name>/*.jpg
-  train_on_device.py  ─▶ models/face_recognizer.yml + face_labels.json
-                       ─▶ report face_status → backend → app badge
-
-Cloud (online backup):
-  device uploads images → S3
-  laptop downloads ZIP → train_face.py → uploads model → S3
-  device downloads model
-```
+#image("diagrams/face-enrollment.png", width: 100%)
 
 == 6. Wi-Fi provisioning + QR pairing
 
-#v(0.4em)
-```text
-Boot ─▶ (not associated to Wi-Fi?) ─▶ start AP "RentSecure-Setup"
-                                    ─▶ serve portal :8081
-                                    ─▶ show Wi-Fi form + pairing QR
-Phone → AP → configure Wi-Fi → scan QR → app fills device_id + secret
-Portal → release AP → nmcli connect → associated → stop AP/portal
-```
+#image("diagrams/wifi-provisioning.png", width: 100%)
