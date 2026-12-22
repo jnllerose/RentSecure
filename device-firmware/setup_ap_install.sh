@@ -33,6 +33,8 @@ cat > /etc/dnsmasq.conf <<'EOF'
 interface=wlan0
 bind-interfaces
 dhcp-range=192.168.4.10,192.168.4.100,12h
+dhcp-option=3,192.168.4.1
+dhcp-option=6,192.168.4.1
 EOF
 
 cp /home/adminpi/RentSecure/device-firmware/systemd/rentsecure-setup.service /etc/systemd/system/

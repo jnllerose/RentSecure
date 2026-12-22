@@ -35,6 +35,8 @@ def start_ap():
     """Release wlan0 from NetworkManager and start the setup access point."""
     _run(["nmcli", "device", "set", WLAN, "managed", "no"])
     _run(["systemctl", "start", "hostapd"])
+    time.sleep(2)  # let hostapd bring wlan0 up
+    _run(["ip", "addr", "add", "192.168.4.1/24", "dev", WLAN])
     _run(["systemctl", "start", "dnsmasq"])
 
 
@@ -42,6 +44,7 @@ def stop_ap():
     """Stop the access point and hand wlan0 back to NetworkManager."""
     _run(["systemctl", "stop", "dnsmasq"])
     _run(["systemctl", "stop", "hostapd"])
+    _run(["ip", "addr", "del", "192.168.4.1/24", "dev", WLAN])
     _run(["nmcli", "device", "set", WLAN, "managed", "yes"])
 
 
