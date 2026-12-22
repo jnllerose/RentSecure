@@ -376,62 +376,35 @@ def _run_verification_pipeline(reason: str = "door open") -> None:
             "unknown_hits": 0,
             "last_verdict": f"Verifying ({reason})…",
         }
-    _set_led("yellow", False)
-    log_trace("=== VERIFYING (%s) ===" % reason)
-
-    # Step 1: Thermal gate
-    with _lock:
         win = float(_state["verify_window"])
         therm_avail = _state["thermal"]["available"]
-    thermal_ok = not therm_avail
-    if therm_avail:
-        deadline = time.monotonic() + win
-        while time.monotonic() < deadline and not _stop_event.is_set():
-            with _lock:
-                if _state["fsm_state"] != "VERIFYING":
-                    log_trace("Verification aborted (disarmed)")
-                    _state["verifying"]["active"] = False
-                    return
-                t = dict(_state["thermal"])
-            if t["triggered"]:
-                thermal_ok = True
-                log_trace(
-                    "Step 1 THERMAL: TRIGGERED (ambient=%.1fC, max=%.1fC, hot=%d/%d)"
-                    % (t["ambient"], t["max_c"], t["hot_count"], t["hot_min_pixels"])
-                )
-                break
-            time.sleep(0.25)
-    else:
-        log_trace("Step 1 THERMAL: skipped (sensor not connected)")
+    _set_led("yellow", False)
+    log_trace("=== VERIFYING (%s, window=%.1fs) ===" % (reason, win))
 
-    if not thermal_ok:
-        with _lock:
-            _state["fsm_state"] = "AWAY"
-            _state["verifying"]["active"] = False
-            _state["verifying"]["last_verdict"] = "Non-intrusion: no heat detected"
-        _set_led("green", True)
-        log_trace("VERDICT: NON-INTRUSION (no thermal heat within %.1fs)" % win)
-        return
-
-    # Step 2: Multi-frame YOLO + face verification
     frames_checked = 0
+    thermal_hits = 0
     person_hits = 0
     owner_hits = 0
     unknown_hits = 0
     best_owner_name = None
     best_owner_dist = 999.0
-    deadline = time.monotonic() + 4.5
+    deadline = time.monotonic() + win
 
-    while frames_checked < 15 and time.monotonic() < deadline and not _stop_event.is_set():
+    while frames_checked < 20 and time.monotonic() < deadline and not _stop_event.is_set():
         with _lock:
             if _state["fsm_state"] != "VERIFYING":
                 log_trace("Verification aborted (disarmed)")
                 _state["verifying"]["active"] = False
                 return
             vis = dict(_state["vision"])
+            t = dict(_state["thermal"])
 
         frames_checked += 1
+        if therm_avail and t["hot_count"] >= t["hot_min_pixels"]:
+            thermal_hits += 1
+
         has_person = vis["person_present"]
+        face_desc = "NONE"
         if has_person:
             person_hits += 1
             faces = vis["faces"]
@@ -443,21 +416,31 @@ def _run_verification_pipeline(reason: str = "door open") -> None:
                     if best["distance"] < best_owner_dist:
                         best_owner_dist = best["distance"]
                         best_owner_name = best["name"]
-                    log_trace(
-                        "Step 2 Frame %d/15: person=YES face=%s dist=%.1f (OWNER MATCH %d/2)"
-                        % (frames_checked, best["name"], best["distance"], owner_hits)
+                    face_desc = "%s dist=%.1f (OWNER %d/2)" % (
+                        best["name"],
+                        best["distance"],
+                        owner_hits,
                     )
                 else:
                     unknown_hits += 1
                     worst = faces[0]
-                    log_trace(
-                        "Step 2 Frame %d/15: person=YES face=%s dist=%.1f (UNREGISTERED)"
-                        % (frames_checked, worst["name"], worst["distance"])
-                    )
-            else:
-                log_trace("Step 2 Frame %d/15: person=YES face=NONE" % frames_checked)
+                    face_desc = "%s dist=%.1f (UNREG)" % (worst["name"], worst["distance"])
         else:
-            log_trace("Step 2 Frame %d/15: person=NO" % frames_checked)
+            face_desc = "skipped"
+
+        log_trace(
+            "Frame %d/20: thermal=[amb=%.1fC max=%.1fC hot=%d/%d(%d)] person=%s face=%s"
+            % (
+                frames_checked,
+                t["ambient"],
+                t["max_c"],
+                t["hot_count"],
+                t["hot_min_pixels"],
+                thermal_hits,
+                "YES" if has_person else "NO",
+                face_desc,
+            )
+        )
 
         with _lock:
             _state["verifying"].update(
@@ -483,18 +466,22 @@ def _run_verification_pipeline(reason: str = "door open") -> None:
             )
             return
 
-        time.sleep(0.28)
+        time.sleep(0.35)
 
-    if person_hits < 2:
+    thermal_ok = (not therm_avail) or (thermal_hits >= 2)
+    person_ok = person_hits >= 2
+
+    if not thermal_ok or not person_ok:
         with _lock:
             _state["fsm_state"] = "AWAY"
             _state["verifying"]["active"] = False
             _state["verifying"]["last_verdict"] = (
-                f"Non-intrusion: person not sustained ({person_hits}/{frames_checked})"
+                f"Non-intrusion: thermal_hits={thermal_hits}, person_hits={person_hits}/{frames_checked}"
             )
         _set_led("green", True)
         log_trace(
-            "VERDICT: NON-INTRUSION (person_hits=%d/%d)" % (person_hits, frames_checked)
+            "VERDICT: NON-INTRUSION (thermal_hits=%d, person_hits=%d/%d)"
+            % (thermal_hits, person_hits, frames_checked)
         )
         return
 
@@ -514,11 +501,11 @@ def _run_verification_pipeline(reason: str = "door open") -> None:
         _state["fsm_state"] = "ALARM"
         _state["verifying"]["active"] = False
         _state["verifying"]["last_verdict"] = (
-            f"ALARM! Unregistered person ({person_hits} person, {unknown_hits} unreg, {owner_hits} owner)"
+            f"ALARM! thermal={thermal_hits}, person={person_hits}, unreg={unknown_hits}, owner={owner_hits}"
         )
     log_trace(
-        "VERDICT: INTRUDER CONFIRMED (person_hits=%d, unknown=%d, owner=%d) -> ALARM (would record 8s clip)"
-        % (person_hits, unknown_hits, owner_hits)
+        "VERDICT: INTRUDER CONFIRMED (thermal=%d, person=%d, unreg=%d, owner=%d) -> ALARM (8s clip)"
+        % (thermal_hits, person_hits, unknown_hits, owner_hits)
     )
     threading.Thread(target=_sound_alarm, args=(6.0,), daemon=True).start()
 

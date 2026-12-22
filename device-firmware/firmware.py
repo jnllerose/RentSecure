@@ -273,192 +273,175 @@ class Firmware:
         self._set_led("green", True)
 
     # ------------------------------------------------------------ verification
-    def _verify(self):
-        """Thermal AND multi-frame YOLO/face fusion.
+    def _verify(self, max_frames: int = 20):
+        """Simultaneous thermal + multi-frame YOLO + face verification.
+
+        Checks thermal, YOLO person, and LBPH face together on every following
+        frame during `self.verify_window` (up to `max_frames`), instead of
+        gating on thermal alone before opening the camera.
 
         Returns (person_confirmed, owner_confirmed, owner_name, best_frame, summary).
         """
-        thermal_ok = self._thermal_verify(self.verify_window)
-        if self.state != State.VERIFYING:
-            return False, False, None, None, "aborted"
-        if not thermal_ok:
-            return False, False, None, None, "no heat detected"
+        thermal_avail = self.thermal_bus is not None and self.thermal_addr is not None
+        if self.person is None and not thermal_avail:
+            return True, False, None, None, "sensors disabled"
 
-        person, owner, name, frame, cam_summary = self._camera_check()
-        if not person:
-            return False, False, None, frame, "heat detected, %s" % cam_summary
-        return True, owner, name, frame, "heat + %s" % cam_summary
-
-    def _thermal_verify(self, window_sec: float) -> bool:
-        if self.thermal_bus is None or self.thermal_addr is None:
-            return True  # no sensor → don't block on thermal
         from test_thermal import read_pixels
 
-        deadline = time.monotonic() + window_sec
-        streak = 0
-        last = 0.0
-        while time.monotonic() < deadline and self.state == State.VERIFYING:
-            now = time.monotonic()
-            if now - last >= 0.5:  # ~2 Hz
-                last = now
-                pixels = read_pixels(self.thermal_bus, self.thermal_addr)
-                ambient = float(np.median(pixels))
-                max_t = float(max(pixels))
-                hot = sum(
-                    1
-                    for t in pixels
-                    if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
-                )
-                if hot >= THERMAL["hot_min_pixels"]:
-                    streak += 1
-                    self._log(
-                        "thermal: ambient=%.1fC max=%.1fC hot=%d/%d streak=%d/2"
-                        % (ambient, max_t, hot, THERMAL["hot_min_pixels"], streak)
+        picam2 = None
+        if self.person is not None:
+            try:
+                from picamera2 import Picamera2
+
+                picam2 = Picamera2()
+                picam2.configure(
+                    picam2.create_preview_configuration(
+                        main={"size": (CAMERA["width"], CAMERA["height"]), "format": "RGB888"},
+                        buffer_count=2,
                     )
-                    if streak >= 2:
-                        return True
-                else:
-                    if streak > 0 or hot > 0:
-                        self._log(
-                            "thermal: ambient=%.1fC max=%.1fC hot=%d/%d (clear)"
-                            % (ambient, max_t, hot, THERMAL["hot_min_pixels"])
-                        )
-                    streak = 0
-            time.sleep(0.05)
-        self._log("thermal: timeout (no sustained heat)")
-        return False
-
-    def _camera_check(self, max_frames: int = 15, max_duration: float = 4.5):
-        """Multi-frame YOLO + face verification to avoid first-frame false alarms.
-
-        Evaluates up to `max_frames` frames within `max_duration` seconds:
-        - Requires >= 2 person frames (when multiple frames are captured) to
-          confirm a person is present.
-        - Continues checking faces across frames even after a person is seen,
-          only clearing as owner once >= 2 frames match the owner (or 1 strong
-          match with zero unknown-face frames).
-        Returns (person_confirmed, owner_confirmed, owner_name, best_frame, summary).
-        """
-        if self.person is None:
-            return True, False, None, None, "camera AI disabled (thermal-only)"
+                )
+                picam2.start()
+            except Exception as e:
+                print("[firmware] camera start failed:", e)
+                picam2 = None
 
         try:
-            from picamera2 import Picamera2
+            deadline = time.monotonic() + self.verify_window
+            frames_checked = 0
+            thermal_hits = 0
+            person_hits = 0
+            face_frames = 0
+            owner_hits = 0
+            unknown_hits = 0
+            best_owner_name = None
+            best_owner_dist = 999.0
+            best_frame = None
+            best_face_frame = None
 
-            picam2 = Picamera2()
-            picam2.configure(
-                picam2.create_preview_configuration(
-                    main={"size": (CAMERA["width"], CAMERA["height"]), "format": "RGB888"},
-                    buffer_count=2,
-                )
-            )
-            picam2.start()
-            try:
-                deadline = time.monotonic() + max_duration
-                frames_checked = 0
-                person_hits = 0
-                face_frames = 0
-                owner_hits = 0
-                unknown_hits = 0
-                best_owner_name = None
-                best_owner_dist = 999.0
-                best_frame = None
-                best_face_frame = None
+            with self._face_lock:
+                face_rec = self.face
+            threshold = getattr(face_rec, "threshold", MODELS.get("face_threshold", 75.0))
 
-                with self._face_lock:
-                    face_rec = self.face
-                threshold = getattr(face_rec, "threshold", MODELS.get("face_threshold", 75.0))
+            while (
+                frames_checked < max_frames
+                and time.monotonic() < deadline
+                and self.state == State.VERIFYING
+            ):
+                t0 = time.monotonic()
+                frames_checked += 1
 
-                while (
-                    frames_checked < max_frames
-                    and time.monotonic() < deadline
-                    and self.state == State.VERIFYING
-                ):
-                    t0 = time.monotonic()
-                    bgr = picam2.capture_array()  # RGB888 == BGR byte order
-                    frames_checked += 1
+                # 1) Thermal check on this step
+                therm_msg = "n/a"
+                if thermal_avail:
+                    try:
+                        pixels = read_pixels(self.thermal_bus, self.thermal_addr)
+                        ambient = float(np.median(pixels))
+                        max_t = float(max(pixels))
+                        hot = sum(
+                            1
+                            for t in pixels
+                            if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
+                        )
+                        if hot >= THERMAL["hot_min_pixels"]:
+                            thermal_hits += 1
+                        therm_msg = "amb=%.1fC max=%.1fC hot=%d/%d(%d)" % (
+                            ambient,
+                            max_t,
+                            hot,
+                            THERMAL["hot_min_pixels"],
+                            thermal_hits,
+                        )
+                    except Exception as e:
+                        therm_msg = "err(%s)" % e
 
+                # 2) Camera + YOLO + Face check on this step
+                bgr = picam2.capture_array() if picam2 is not None else None
+                has_person = False
+                if bgr is not None and self.person is not None:
                     has_person = self.person.person_present(bgr)
                     if has_person:
                         person_hits += 1
                         if best_frame is None:
                             best_frame = bgr
+                elif bgr is None and self.person is None:
+                    has_person = True
+                    person_hits += 1
 
-                    # Check face whenever a person is detected
-                    if has_person and face_rec is not None:
-                        is_owner, name, dist, saw_face = self._check_face(bgr, face_rec)
-                        if saw_face:
-                            face_frames += 1
-                            best_face_frame = bgr
-                            self._log(
-                                "verify frame %d: person=YES face=%s dist=%.1f match=%s"
-                                % (frames_checked, name, dist, is_owner)
-                            )
-                            if is_owner:
-                                owner_hits += 1
-                                if dist < best_owner_dist:
-                                    best_owner_dist = dist
-                                    best_owner_name = name
-                                if owner_hits >= 2:
-                                    summary = (
-                                        f"owner verified ({owner_hits}/{frames_checked} frames)"
-                                    )
-                                    return True, True, best_owner_name, best_face_frame, summary
-                            else:
-                                unknown_hits += 1
+                face_msg = "skipped"
+                if bgr is not None and has_person and face_rec is not None:
+                    is_owner, name, dist, saw_face = self._check_face(bgr, face_rec)
+                    if saw_face:
+                        face_frames += 1
+                        best_face_frame = bgr
+                        face_msg = "%s(%.1f,%s)" % (name, dist, "MATCH" if is_owner else "UNREG")
+                        if is_owner:
+                            owner_hits += 1
+                            if dist < best_owner_dist:
+                                best_owner_dist = dist
+                                best_owner_name = name
                         else:
-                            self._log(
-                                "verify frame %d: person=YES face=NONE" % frames_checked
-                            )
-                    elif has_person:
-                        self._log(
-                            "verify frame %d: person=YES (no face model loaded)" % frames_checked
-                        )
+                            unknown_hits += 1
+                    else:
+                        face_msg = "NONE"
+                elif bgr is not None and has_person:
+                    face_msg = "no_model"
 
-                    # Pace ~3.5-4 FPS so person has time to turn toward camera
-                    elapsed = time.monotonic() - t0
-                    if elapsed < 0.25:
-                        time.sleep(0.25 - elapsed)
-
-                chosen_frame = best_face_frame if best_face_frame is not None else best_frame
-                min_person_hits = 2 if frames_checked >= 2 else 1
-                person_confirmed = person_hits >= min_person_hits
-
-                if not person_confirmed:
-                    return (
-                        False,
-                        False,
-                        None,
-                        chosen_frame,
-                        f"no human verified ({person_hits}/{frames_checked} frames)",
-                    )
-
-                # Single strong owner frame with zero contradicting unknown-face frames
-                strong_single_owner = (
-                    owner_hits == 1
-                    and unknown_hits == 0
-                    and best_owner_dist <= (threshold - 8.0)
+                self._log(
+                    "verify %d/%d: thermal=[%s] person=%s face=%s"
+                    % (frames_checked, max_frames, therm_msg, "YES" if has_person else "NO", face_msg)
                 )
-                if owner_hits >= 2 or strong_single_owner:
-                    return (
-                        True,
-                        True,
-                        best_owner_name,
-                        chosen_frame,
-                        f"owner verified ({owner_hits}/{frames_checked} frames)",
-                    )
 
+                if owner_hits >= 2:
+                    chosen = best_face_frame if best_face_frame is not None else best_frame
+                    summary = (
+                        f"owner verified ({owner_hits}/{frames_checked} frames, "
+                        f"thermal_hits={thermal_hits})"
+                    )
+                    return True, True, best_owner_name, chosen, summary
+
+                elapsed = time.monotonic() - t0
+                if elapsed < 0.35:
+                    time.sleep(0.35 - elapsed)
+
+            if self.state != State.VERIFYING:
+                return False, False, None, None, "aborted"
+
+            chosen_frame = best_face_frame if best_face_frame is not None else best_frame
+            thermal_ok = (not thermal_avail) or (thermal_hits >= 2)
+            min_person_hits = 2 if (picam2 is not None and frames_checked >= 2) else 1
+            person_ok = person_hits >= min_person_hits
+
+            if not thermal_ok or not person_ok:
                 summary = (
-                    f"person verified ({person_hits}/{frames_checked} frames, "
-                    f"faces={face_frames}, owner_matches={owner_hits}, unknown={unknown_hits})"
+                    f"no intrusion verified (thermal_hits={thermal_hits}/{frames_checked}, "
+                    f"person_hits={person_hits}/{frames_checked})"
                 )
-                return True, False, None, chosen_frame, summary
-            finally:
-                picam2.stop()
-                picam2.close()
-        except Exception as e:
-            print("[firmware] camera check failed:", e)
-            return True, False, None, None, "camera error (thermal fallback)"
+                return False, False, None, chosen_frame, summary
+
+            strong_single_owner = (
+                owner_hits == 1
+                and unknown_hits == 0
+                and best_owner_dist <= (threshold - 8.0)
+            )
+            if owner_hits >= 2 or strong_single_owner:
+                summary = (
+                    f"owner verified ({owner_hits}/{frames_checked} frames, "
+                    f"thermal_hits={thermal_hits})"
+                )
+                return True, True, best_owner_name, chosen_frame, summary
+
+            summary = (
+                f"heat + person verified (thermal={thermal_hits}, person={person_hits}/{frames_checked}, "
+                f"faces={face_frames}, owner={owner_hits}, unknown={unknown_hits})"
+            )
+            return True, False, None, chosen_frame, summary
+        finally:
+            if picam2 is not None:
+                try:
+                    picam2.stop()
+                    picam2.close()
+                except Exception:
+                    pass
 
     def _check_face(self, frame, face_rec=None):
         """Return (is_owner, name, distance, saw_face)."""
