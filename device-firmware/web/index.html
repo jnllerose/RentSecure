@@ -122,11 +122,12 @@
       <button id="face-auto">Auto x10</button>
     </div>
     <div class="btn-row">
+      <button id="face-train">Train on-device</button>
       <a class="btn" href="/api/face/dataset/download">Download ZIP</a>
     </div>
     <div id="face-capture-msg" class="stats">—</div>
     <div id="face-dataset-list" class="list"></div>
-    <div class="hint">Download the ZIP, then train on your main machine: <code>train_face.py --zip face_dataset.zip --eval</code></div>
+    <div class="hint">Tap "Train on-device" after capturing — no laptop needed.</div>
   </section>
 
   <section class="card">
@@ -389,6 +390,27 @@
     }
     $('face-auto').textContent = 'Auto x10';
     autoBusy = false;
+  });
+
+  $('face-train').addEventListener('click', async () => {
+    const btn = $('face-train');
+    btn.textContent = 'Training…';
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/face/train', { method: 'POST' });
+      const d = await r.json();
+      if (r.ok && d.ok) {
+        $('face-capture-msg').textContent = d.message + ' — model ready ✓';
+        pollFaceModel();
+      } else {
+        $('face-capture-msg').textContent = 'Error: ' + (d.error || 'training failed');
+      }
+    } catch (e) {
+      $('face-capture-msg').textContent = 'Error: training failed';
+    } finally {
+      btn.textContent = 'Train on-device';
+      btn.disabled = false;
+    }
   });
 
   // --- Whisper Voice Detection ---

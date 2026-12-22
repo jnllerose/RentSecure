@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -143,6 +144,15 @@ export default function DevicesScreen() {
     }
   }
 
+  function openDashboard() {
+    Linking.openURL('http://adminpi.local:8080').catch(() => {
+      Alert.alert(
+        'Dashboard unavailable',
+        'Open http://adminpi.local:8080 in your phone browser.'
+      );
+    });
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -160,12 +170,14 @@ export default function DevicesScreen() {
         <View style={styles.faceNoteCard}>
           <Text style={styles.faceNoteTitle}>Register your face</Text>
           <Text style={styles.faceNoteText}>
-            {'1. On the Pi: capture face images.\n'}
-            {'   python3 capture_training.py --name owner\n'}
-            {'2. Train on-device (~2 s, offline).\n'}
-            {'   python3 train_on_device.py\n'}
-            {'3. Confirm "Face trained" appears on your device below.'}
+            {'1. Open the device dashboard (below).\n'}
+            {'2. Capture your face (tap Capture / Auto x10).\n'}
+            {'3. Tap "Train on-device" (~2 s, no laptop).\n'}
+            {'4. Confirm "Face trained" appears below.'}
           </Text>
+          <Pressable style={styles.dashboardButton} onPress={openDashboard}>
+            <Text style={styles.dashboardButtonText}>Open device dashboard</Text>
+          </Pressable>
         </View>
 
         <View style={styles.infoCard}>
@@ -356,6 +368,18 @@ const styles = StyleSheet.create({
     color: '#795F32',
     fontSize: 12,
     lineHeight: 19,
+  },
+  dashboardButton: {
+    backgroundColor: '#287252',
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  dashboardButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
   formCard: {
     backgroundColor: '#FFFFFF',

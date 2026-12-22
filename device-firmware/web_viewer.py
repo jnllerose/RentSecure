@@ -905,6 +905,34 @@ def api_face_capture(name: str = Query(...)):
     }
 
 
+@app.post("/api/face/train")
+def api_face_train():
+    """Train the LBPH face model on-device (no laptop)."""
+    from backend_client import BackendClient
+    from device_identity import load_identity
+    from train_on_device import train as train_faces
+
+    def report(status, count=None):
+        try:
+            identity = load_identity()
+            if identity:
+                BackendClient.from_identity(identity).report_face_status(status, count)
+        except Exception:
+            pass
+
+    report("in_progress")
+    try:
+        ok, msg, count = train_faces()
+        report("trained", count) if ok else report("failed")
+        if ok:
+            load_face_model()
+            _refresh_face_meta()
+        return {"ok": True, "message": msg, "image_count": count}
+    except Exception as e:
+        report("failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+
 @app.delete("/api/face/dataset/{name}")
 def api_face_delete(name: str):
     if not _NAME_RE.match(name):

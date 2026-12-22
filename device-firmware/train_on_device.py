@@ -5,17 +5,11 @@ Trains an OpenCV LBPH recognizer from training/face/<name>/*.jpg, capping the
 number of images (default 150), and saves models/face_recognizer.yml +
 models/face_labels.json. Works with NO internet and NO laptop.
 
-Reports status ("in_progress" → "trained"/"failed") to the backend when the
-device is online, so the app can show the enrollment state.
-
-Usage:
-    python3 train_on_device.py [--max-images 150] [--no-report]
+Exposes `train()` so the web dashboard can trigger it from the phone.
 """
 
 import argparse
 import json
-import sys
-import time
 from pathlib import Path
 
 import cv2
@@ -43,7 +37,7 @@ def _report(status, count=None):
 def collect_faces(max_images):
     face_dir = Path(TRAINING["face_dir"])
     if not face_dir.is_dir():
-        sys.exit("No training images yet. Run: python3 capture_training.py --name owner")
+        raise ValueError("No face images yet. Capture some first.")
 
     size = int(MODELS.get("face_size", 200))
     samples = []  # (label_id, name, gray_img)
@@ -79,8 +73,35 @@ def collect_faces(max_images):
         label_id += 1
 
     if not samples:
-        sys.exit("No usable face images found (%d skipped)." % skipped)
+        raise ValueError("No usable face images found (%d skipped)." % skipped)
     return samples, labels, skipped
+
+
+def train(max_images=150):
+    """Train LBPH on-device. Returns (ok, message, image_count)."""
+    if not hasattr(cv2, "face") or not hasattr(cv2.face, "LBPHFaceRecognizer_create"):
+        raise RuntimeError(
+            "cv2.face (LBPH) missing. Install python3-opencv / opencv-contrib-python."
+        )
+
+    samples, labels, skipped = collect_faces(max_images)
+    faces = [s[2] for s in samples]
+    y = np.array([s[0] for s in samples], dtype=np.int32)
+
+    recognizer = cv2.face.LBPHFaceRecognizer_create(
+        radius=1, neighbors=8, grid_x=8, grid_y=8
+    )
+    recognizer.train(faces, y)
+
+    model_path = Path(MODELS["face_recognizer"])
+    labels_path = Path(MODELS["face_labels"])
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    recognizer.save(str(model_path))
+    labels_path.write_text(
+        json.dumps({str(k): v for k, v in labels.items()}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return True, "Trained %d face image(s) (%d skipped)" % (len(faces), skipped), len(faces)
 
 
 def main():
@@ -89,44 +110,18 @@ def main():
     ap.add_argument("--no-report", action="store_true", help="skip backend status reporting")
     args = ap.parse_args()
 
-    if not hasattr(cv2, "face") or not hasattr(cv2.face, "LBPHFaceRecognizer_create"):
-        sys.exit("cv2.face (LBPH) missing. Install python3-opencv / opencv-contrib-python.")
-
     if not args.no_report:
         _report("in_progress")
-
-    t0 = time.time()
     try:
-        samples, labels, skipped = collect_faces(args.max_images)
-        faces = [s[2] for s in samples]
-        y = np.array([s[0] for s in samples], dtype=np.int32)
-
-        recognizer = cv2.face.LBPHFaceRecognizer_create(
-            radius=1, neighbors=8, grid_x=8, grid_y=8
-        )
-        recognizer.train(faces, y)
-
-        model_path = Path(MODELS["face_recognizer"])
-        labels_path = Path(MODELS["face_labels"])
-        model_path.parent.mkdir(parents=True, exist_ok=True)
-        recognizer.save(str(model_path))
-        labels_path.write_text(
-            json.dumps({str(k): v for k, v in labels.items()}, indent=2) + "\n",
-            encoding="utf-8",
-        )
-
-        elapsed = time.time() - t0
-        print("Trained %d face image(s) (%d skipped) in %.2fs." % (len(faces), skipped, elapsed))
-        print("Saved model to %s and %s" % (model_path, labels_path))
+        ok, msg, count = train(args.max_images)
+        print(msg)
         if not args.no_report:
-            _report("trained", len(faces))
-    except SystemExit:
-        raise
+            _report("trained", count)
     except Exception as e:
         print("Training failed:", e)
         if not args.no_report:
             _report("failed")
-        sys.exit(1)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
