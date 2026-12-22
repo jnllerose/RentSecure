@@ -2,8 +2,7 @@
 """face_capture.py — capture + train the owner's face, triggered from the app.
 
 Runs inside the firmware process so it owns the camera (no conflict with the
-web dashboard). Captures a burst of frames, keeps the ones with a face, streams
-a downscaled preview to the backend so the app can show live alignment, then
+web dashboard). Provides a live preview stream and a guided capture burst, then
 trains the LBPH model on-device.
 """
 
@@ -14,6 +13,34 @@ from pathlib import Path
 import cv2
 
 from config import CAMERA, TRAINING
+
+
+class PreviewStreamer:
+    """Holds the camera open and yields downscaled JPEG frames (base64)."""
+
+    def __init__(self):
+        from picamera2 import Picamera2
+
+        self.picam2 = Picamera2()
+        self.picam2.configure(self.picam2.create_preview_configuration(
+            main={"size": (CAMERA["width"], CAMERA["height"]), "format": "RGB888"}))
+        self.picam2.start()
+
+    def frame(self):
+        f = self.picam2.capture_array()
+        small = cv2.resize(f, (320, 240))
+        ok, buf = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, 50])
+        return base64.b64encode(buf).decode() if ok else None
+
+    def close(self):
+        try:
+            self.picam2.stop()
+        except Exception:
+            pass
+        try:
+            self.picam2.close()
+        except Exception:
+            pass
 
 
 def capture_faces(name="owner", count=100, interval=1.0, preview_cb=None):

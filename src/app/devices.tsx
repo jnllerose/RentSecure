@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,14 +17,18 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 
 import { api, type Device } from '@/lib/api';
 
+const GUIDANCE = ['Look straight', 'Turn left', 'Turn right', 'Look up', 'Look down'];
+
 function faceStatusInfo(status: string | null): { label: string; color: string } {
   switch (status) {
     case 'trained':
       return { label: 'Face trained', color: '#287252' };
     case 'in_progress':
-      return { label: 'Capturing & training…', color: '#93681D' };
+      return { label: 'Training…', color: '#93681D' };
+    case 'capturing':
+      return { label: 'Capturing…', color: '#93681D' };
     case 'pending':
-      return { label: 'Starting…', color: '#93681D' };
+      return { label: 'Preview…', color: '#93681D' };
     case 'failed':
       return { label: 'Training failed', color: '#C24141' };
     default:
@@ -41,8 +45,9 @@ export default function DevicesScreen() {
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
-  const [enrolling, setEnrolling] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [phase, setPhase] = useState<'idle' | 'preview' | 'collecting'>('idle');
+  const [guidance, setGuidance] = useState('');
 
   const loadDevices = useCallback(async () => {
     try {
@@ -148,38 +153,73 @@ export default function DevicesScreen() {
     }
   }
 
-  async function startFaceEnrollment() {
-    if (enrolling) return;
-    setEnrolling(true);
-    setPreview(null);
+  async function startPreview() {
     try {
       await api.startFaceEnrollment();
-      Alert.alert(
-        'Face setup started',
-        'Face the camera and align yourself in the preview.'
-      );
-      for (let i = 0; i < 120; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const p = await api.getFacePreview();
-        if (p.frame) setPreview(p.frame);
-        const list = await api.getDevices();
-        const d = list[0];
-        if (d && (d.face_status === 'trained' || d.face_status === 'failed')) {
-          break;
-        }
-      }
+      setPhase('preview');
       setPreview(null);
-      await loadDevices();
+      setGuidance('');
     } catch (e) {
-      setPreview(null);
       Alert.alert(
         'Error',
         e instanceof Error ? e.message : 'Could not start face enrollment.'
       );
-    } finally {
-      setEnrolling(false);
     }
   }
+
+  async function startCollection() {
+    try {
+      await api.startFaceCollection();
+      setPhase('collecting');
+      setGuidance(GUIDANCE[0]);
+    } catch (e) {
+      Alert.alert(
+        'Error',
+        e instanceof Error ? e.message : 'Could not start collection.'
+      );
+    }
+  }
+
+  useEffect(() => {
+    if (phase !== 'preview' && phase !== 'collecting') return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const p = await api.getFacePreview();
+        if (active && p.frame) setPreview(p.frame);
+      } catch {}
+    }, 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== 'collecting') return;
+    let i = 0;
+    let active = true;
+    const timer = setInterval(async () => {
+      setGuidance(GUIDANCE[i % GUIDANCE.length]);
+      i++;
+      try {
+        const list = await api.getDevices();
+        const d = list[0];
+        if (d && (d.face_status === 'trained' || d.face_status === 'failed')) {
+          if (active) {
+            setPhase('idle');
+            setPreview(null);
+            setGuidance('');
+            await loadDevices();
+          }
+        }
+      } catch {}
+    }, 1500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [phase, loadDevices]);
 
   return (
     <KeyboardAvoidingView
@@ -198,26 +238,31 @@ export default function DevicesScreen() {
         <View style={styles.faceNoteCard}>
           <Text style={styles.faceNoteTitle}>Register your face</Text>
           <Text style={styles.faceNoteText}>
-            {'1. Tap "Register face" below.\n'}
-            {'2. Face the camera and align in the preview (~100 s).\n'}
-            {'3. It trains on-device (~2 s, no laptop).\n'}
-            {'4. Confirm "Face trained" appears below.'}
+            {phase === 'idle'
+              ? 'Tap "Register face" for a live preview, then "Start collecting" to capture.'
+              : phase === 'preview'
+                ? 'Position your face in the preview, then tap "Start collecting".'
+                : 'Follow the guidance: look straight, left, right, up, and down.'}
           </Text>
-          {enrolling && preview != null && (
+          {preview != null && phase !== 'idle' && (
             <Image
               source={{ uri: `data:image/jpeg;base64,${preview}` }}
               style={styles.preview}
             />
           )}
-          <Pressable
-            style={[styles.dashboardButton, enrolling && styles.disabled]}
-            onPress={startFaceEnrollment}
-            disabled={enrolling}
-          >
-            <Text style={styles.dashboardButtonText}>
-              {enrolling ? 'Capturing… face the camera' : 'Register face'}
-            </Text>
-          </Pressable>
+          {phase === 'collecting' && (
+            <Text style={styles.guidance}>{guidance}</Text>
+          )}
+          {phase === 'idle' && (
+            <Pressable style={styles.dashboardButton} onPress={startPreview}>
+              <Text style={styles.dashboardButtonText}>Register face</Text>
+            </Pressable>
+          )}
+          {phase === 'preview' && (
+            <Pressable style={styles.dashboardButton} onPress={startCollection}>
+              <Text style={styles.dashboardButtonText}>Start collecting</Text>
+            </Pressable>
+          )}
         </View>
 
         <View style={styles.infoCard}>
@@ -427,6 +472,13 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginTop: 12,
     backgroundColor: '#0F1420',
+  },
+  guidance: {
+    color: '#93681D',
+    fontSize: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginTop: 12,
   },
   formCard: {
     backgroundColor: '#FFFFFF',

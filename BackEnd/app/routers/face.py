@@ -30,8 +30,8 @@ from .device import require_device
 
 router = APIRouter(prefix="/api", tags=["face-enrollment"])
 
-# In-memory preview frames during face capture (transient, one per owner).
-_previews: dict[int, dict] = {}
+# Preview frames stored on the filesystem so they are shared across workers.
+PREVIEW_DIR = Path(__file__).resolve().parents[2] / "previews"
 
 
 def _require_owner(device: dict) -> int:
@@ -225,18 +225,34 @@ def upload_face_preview(
     owner = device.get("owner_user_id")
     if owner is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Device not bound")
-    _previews[owner] = {
-        "frame": payload.frame,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    (PREVIEW_DIR / ("owner_%d.jpg" % owner)).write_bytes(base64.b64decode(payload.frame))
     return {"ok": True}
 
 
 @router.get("/face-preview")
 def get_face_preview(user: dict = Depends(auth.get_current_user)):
     """The app polls this for a live preview during face capture."""
-    p = _previews.get(user["user_id"])
+    path = PREVIEW_DIR / ("owner_%d.jpg" % user["user_id"])
+    if not path.exists():
+        return {"frame": None, "updated_at": None}
     return {
-        "frame": p["frame"] if p else None,
-        "updated_at": p["updated_at"] if p else None,
+        "frame": base64.b64encode(path.read_bytes()).decode(),
+        "updated_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
     }
+
+
+@router.post("/face-enrollment/start", status_code=status.HTTP_202_ACCEPTED)
+def start_face_collection(
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """App tells the device to start capturing faces (after live preview)."""
+    device = (
+        db.query(Device).filter(Device.owner_user_id == user["user_id"]).first()
+    )
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
+    device.face_status = "capturing"
+    db.commit()
+    return {"status": "capturing", "device_id": device.device_id}

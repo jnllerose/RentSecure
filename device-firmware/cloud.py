@@ -117,16 +117,39 @@ class CloudSync:
         return self
 
     def _face_command_loop(self):
+        preview_thread = None
         while not self._stop.is_set():
             try:
                 status = self.client.get_face_status()
-                if status == "pending":
-                    print("[cloud] face enrollment requested")
+                if status == "pending" and (preview_thread is None or not preview_thread.is_alive()):
+                    print("[cloud] face preview requested")
+                    preview_thread = threading.Thread(target=self._preview_loop, daemon=True)
+                    preview_thread.start()
+                elif status == "capturing":
+                    print("[cloud] face collection requested")
                     self.client.report_face_status("in_progress")
                     threading.Thread(target=self._run_enrollment, daemon=True).start()
             except Exception as e:
                 print("[cloud] face command error:", e)
-            self._stop.wait(5.0)
+            self._stop.wait(2.0)
+
+    def _preview_loop(self):
+        from face_capture import PreviewStreamer
+
+        try:
+            streamer = PreviewStreamer()
+            try:
+                while not self._stop.is_set():
+                    if self.client.get_face_status() != "pending":
+                        break
+                    frame = streamer.frame()
+                    if frame:
+                        self.client.upload_face_preview(frame)
+                    self._stop.wait(1.0)
+            finally:
+                streamer.close()
+        except Exception as e:
+            print("[cloud] preview error:", e)
 
     def _run_enrollment(self):
         from face_capture import run_enrollment

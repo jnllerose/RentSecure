@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 EventType = Literal["Intrusion", "Voice SOS", "Device Status"]
 SecurityMode = Literal["Home", "Away"]
-FaceStatus = Literal["not_enrolled", "in_progress", "trained", "failed"]
+FaceStatus = Literal["not_enrolled", "pending", "capturing", "in_progress", "trained", "failed"]
 
 
 # ---------- Events ----------
