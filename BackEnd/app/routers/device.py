@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from .. import auth, config, storage
@@ -11,9 +11,11 @@ from ..limiter import limiter
 from ..models import Device, DeviceState
 from ..schemas import (
     DeviceStatusOut,
+    DoorStatusIn,
     EventBatchIn,
     EventCreate,
     EventOut,
+    EventUpdate,
     FirmwareOut,
     HeartbeatIn,
     ModeOut,
@@ -21,7 +23,7 @@ from ..schemas import (
     PresignUploadIn,
     PresignUploadOut,
 )
-from .events import insert_event, insert_events
+from .events import insert_event, insert_events, update_event
 
 router = APIRouter(prefix="/api", tags=["device"])
 
@@ -98,6 +100,8 @@ def device_status(db: Session = Depends(get_db)):
         last_seen=last_seen,
         firmware=state.firmware if state else None,
         mode=state.mode if state else None,
+        door_open=state.door_open if state else None,
+        door_updated_at=state.door_updated_at if state else None,
     )
 
 
@@ -110,10 +114,31 @@ def device_status(db: Session = Depends(get_db)):
 @limiter.limit("120/minute")
 def heartbeat(request: Request, payload: HeartbeatIn, db: Session = Depends(get_db)):
     """Device check-in. Returns the mode the device should currently run in."""
+    now = datetime.now(timezone.utc).isoformat()
     state = _get_or_create_state(db)
-    state.last_seen = datetime.now(timezone.utc).isoformat()
+    state.last_seen = now
     if payload.firmware:
         state.firmware = payload.firmware
+    if payload.door_open is not None:
+        state.door_open = payload.door_open
+        state.door_updated_at = now
+    db.commit()
+    return ModeOut(mode=state.mode)
+
+
+@router.post(
+    "/device/door",
+    response_model=ModeOut,
+    dependencies=[Depends(require_device)],
+)
+@limiter.limit("300/minute")
+def report_door_status(request: Request, payload: DoorStatusIn, db: Session = Depends(get_db)):
+    """Fast edge-triggered update when the reed sensor opens or closes."""
+    now = datetime.now(timezone.utc).isoformat()
+    state = _get_or_create_state(db)
+    state.last_seen = now
+    state.door_open = payload.door_open
+    state.door_updated_at = now
     db.commit()
     return ModeOut(mode=state.mode)
 
@@ -130,6 +155,59 @@ def device_event(request: Request, payload: EventCreate, db: Session = Depends(g
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
     return insert_event(db, payload)
+
+
+@router.patch(
+    "/device/events/{event_id}",
+    response_model=EventOut,
+    dependencies=[Depends(require_device)],
+)
+@limiter.limit("60/minute")
+def device_update_event(
+    request: Request,
+    event_id: int,
+    payload: EventUpdate,
+    db: Session = Depends(get_db),
+):
+    """Device attaches a recorded video/snapshot or updated details to an existing event."""
+    state = _get_or_create_state(db)
+    state.last_seen = datetime.now(timezone.utc).isoformat()
+    updated = update_event(db, event_id, payload)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return updated
+
+
+@router.post(
+    "/device/media/upload",
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("30/minute")
+async def device_media_upload(
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    device: dict = Depends(require_device),
+):
+    """Direct media upload fallback when S3 is not configured."""
+    owner = device.get("owner_user_id")
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Device is not bound to a user",
+        )
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty media payload")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Media file too large (max 25 MB)")
+    safe_name = Path(filename).name
+    object_key = f"users/{owner}/events/{uuid.uuid4().hex}/{safe_name}"
+    if storage.is_enabled():
+        ctype = request.headers.get("content-type") or "application/octet-stream"
+        storage.put_object(object_key, data, ctype)
+    else:
+        storage.local_put_object(object_key, data)
+    return {"object_key": object_key}
 
 
 @router.get(

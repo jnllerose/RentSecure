@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Cloud sync — heartbeat + event upload + offline queue, wired to the firmware.
+"""Cloud sync — heartbeat, door status, fast preview, 8s intrusion clip, offline queue."""
 
-Optionally also handles the alarm response (snapshot/video capture + SMS) when
-a GSM module, emergency contacts, and a media capture are provided.
-"""
-
+import json
 import threading
+import time
 
 from backend_client import BackendClient
 from device_identity import load_identity
@@ -28,6 +26,7 @@ class CloudSync:
         gsm=None,
         contacts=None,
         media=None,
+        clip_duration=8.0,
     ):
         identity = load_identity()
         if identity is None:
@@ -39,11 +38,16 @@ class CloudSync:
         self.firmware = firmware
         self.heartbeat_interval = heartbeat_interval
         self.flush_interval = flush_interval
+        self.clip_duration = clip_duration
         self.gsm = gsm
         self.contacts = list(contacts or [])
         self.media = media
         self._firmware = None
         self._stop = threading.Event()
+        self._preview_stop = threading.Event()
+        self._door_lock = threading.Lock()
+        self._pending_door = None
+        self._door_signal = threading.Event()
 
     def attach(self, firmware):
         """Wire cloud sync into a Firmware instance (sets its event hooks)."""
@@ -53,41 +57,101 @@ class CloudSync:
             title = str(details) if details else event_type
             self.report(backend_type, title)
 
+        def on_door_change(is_open):
+            with self._door_lock:
+                self._pending_door = bool(is_open)
+            self._door_signal.set()
+
         def on_alarm(state):
-            image_url, media_path = self._capture_evidence()
-            if state and state.get("type") == "voice_sos":
-                self.report(
-                    "Voice SOS",
-                    "Voice SOS triggered",
-                    image_url=image_url,
-                    media_path=media_path,
-                )
-            else:
-                self.report(
-                    "Intrusion",
-                    "Unregistered person detected",
-                    image_url=image_url,
-                    media_path=media_path,
-                )
-            self._notify_sms()
+            threading.Thread(
+                target=self._handle_alarm, args=(state or {},), daemon=True
+            ).start()
 
         firmware._on_event = on_event
         firmware._on_alarm = on_alarm
+        firmware._on_door_change = on_door_change
         self._firmware = firmware
         return self
 
-    def _capture_evidence(self):
-        """Capture a snapshot, upload if online. Returns (image_url, media_path)."""
+    def _handle_alarm(self, state):
+        """Send SMS + snapshot immediately, then record and attach an 8s video clip."""
+        self._notify_sms()
+
+        alarm_type = state.get("type", "intrusion")
+        verify_details = state.get("details", "")
+        frame = state.get("frame")
+
+        image_url, media_path = self._capture_snapshot(frame)
+
+        if alarm_type == "voice_sos":
+            self.report(
+                "Voice SOS",
+                "Voice SOS triggered",
+                details=verify_details,
+                image_url=image_url,
+                media_path=media_path,
+            )
+            return
+
+        recording_note = (
+            f"{verify_details} · recording {int(self.clip_duration)}s clip…"
+            if self.media is not None and verify_details
+            else (
+                f"Recording {int(self.clip_duration)}s clip…"
+                if self.media is not None
+                else verify_details
+            )
+        )
+        ok, event_id = self.report(
+            "Intrusion",
+            "Unregistered person detected",
+            details=recording_note,
+            image_url=image_url,
+            media_path=media_path,
+        )
+
+        if self.media is None:
+            return
+
+        video_path = self.media.video(tag="intrusion", duration=self.clip_duration)
+        if not video_path:
+            if ok and event_id is not None:
+                self.client.update_event(event_id, details=verify_details or "Video capture failed")
+            return
+
+        vid_ok, video_key = self.client.upload_media(str(video_path))
+        if vid_ok and ok and event_id is not None:
+            final_details = (
+                f"{verify_details} · {int(self.clip_duration)}s video attached"
+                if verify_details
+                else f"{int(self.clip_duration)}s video attached"
+            )
+            self.client.update_event(event_id, video_url=video_key, details=final_details)
+            print("[cloud] 8s intrusion clip uploaded & attached:", video_key)
+        elif not vid_ok:
+            # Queue a follow-up event with the offline clip so evidence is never lost
+            self.queue.enqueue(
+                "Intrusion",
+                "Intrusion video clip",
+                details=verify_details or "8s recorded clip",
+                video_path=str(video_path),
+            )
+            print("[cloud] 8s clip queued (offline):", video_path)
+
+    def _capture_snapshot(self, frame=None):
+        """Save verification frame (or capture snapshot) and upload if online."""
         if self.media is None:
             return None, None
-        snap = self.media.snapshot()
+        snap = self.media.save_frame(frame) if frame is not None else None
+        if snap is None:
+            snap = self.media.snapshot()
         if not snap:
             return None, None
         ok, object_key = self.client.upload_media(str(snap))
         if ok:
-            print("[cloud] snapshot uploaded: %s" % object_key)
+            print("[cloud] snapshot uploaded:", object_key)
             return object_key, None
-        print("[cloud] snapshot saved locally (offline): %s" % snap)
+        print("[cloud] snapshot saved locally (offline):", snap)
         return None, str(snap)
 
     def _notify_sms(self):
@@ -102,50 +166,96 @@ class CloudSync:
         except Exception as e:
             print("[cloud] SMS error:", e)
 
-    def report(self, event_type, title, details="", image_url=None, media_path=None):
-        ok, _body = self.client.send_event(event_type, title, details, image_url)
+    def report(
+        self,
+        event_type,
+        title,
+        details="",
+        image_url=None,
+        media_path=None,
+        video_url=None,
+        video_path=None,
+    ):
+        ok, body = self.client.send_event(
+            event_type, title, details, image_url=image_url, video_url=video_url
+        )
         if not ok:
-            self.queue.enqueue(event_type, title, details, image_url, media_path)
+            self.queue.enqueue(
+                event_type, title, details, image_url, media_path, video_url, video_path
+            )
             print("[cloud] event queued (offline): %s" % title)
-        return ok
+            return False, None
+        try:
+            return True, json.loads(body).get("id")
+        except Exception:
+            return True, None
 
     def start(self):
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
+        threading.Thread(target=self._door_loop, daemon=True).start()
         threading.Thread(target=self._flush_loop, daemon=True).start()
         threading.Thread(target=self._ota_loop, daemon=True).start()
         threading.Thread(target=self._face_command_loop, daemon=True).start()
         return self
 
+    def _door_loop(self):
+        while not self._stop.is_set():
+            self._door_signal.wait(timeout=1.0)
+            if self._stop.is_set():
+                break
+            self._door_signal.clear()
+            with self._door_lock:
+                door_open = self._pending_door
+                self._pending_door = None
+            if door_open is not None:
+                try:
+                    self.client.send_door_status(door_open)
+                except Exception as e:
+                    print("[cloud] door status error:", e)
+
     def _face_command_loop(self):
         preview_thread = None
         while not self._stop.is_set():
+            wait_sec = 2.0
             try:
                 status = self.client.get_face_status()
-                if status == "pending" and (preview_thread is None or not preview_thread.is_alive()):
-                    print("[cloud] face preview requested")
-                    preview_thread = threading.Thread(target=self._preview_loop, daemon=True)
-                    preview_thread.start()
-                elif status == "capturing":
-                    print("[cloud] face collection requested")
-                    self.client.report_face_status("in_progress")
-                    threading.Thread(target=self._run_enrollment, daemon=True).start()
+                if status == "pending":
+                    wait_sec = 0.4
+                    if preview_thread is None or not preview_thread.is_alive():
+                        print("[cloud] face preview requested")
+                        self._preview_stop.clear()
+                        preview_thread = threading.Thread(
+                            target=self._preview_loop, daemon=True
+                        )
+                        preview_thread.start()
+                else:
+                    self._preview_stop.set()
+                    if status == "capturing":
+                        if preview_thread is not None and preview_thread.is_alive():
+                            preview_thread.join(timeout=2.0)
+                        print("[cloud] face collection requested")
+                        self.client.report_face_status("in_progress")
+                        threading.Thread(
+                            target=self._run_enrollment, daemon=True
+                        ).start()
             except Exception as e:
                 print("[cloud] face command error:", e)
-            self._stop.wait(2.0)
+            self._stop.wait(wait_sec)
 
     def _preview_loop(self):
         from face_capture import PreviewStreamer
 
         try:
-            streamer = PreviewStreamer()
+            streamer = PreviewStreamer(width=320, height=240, quality=50)
             try:
-                while not self._stop.is_set():
-                    if self.client.get_face_status() != "pending":
-                        break
-                    frame = streamer.frame()
-                    if frame:
-                        self.client.upload_face_preview(frame)
-                    self._stop.wait(1.0)
+                while not self._stop.is_set() and not self._preview_stop.is_set():
+                    t0 = time.monotonic()
+                    raw = streamer.frame_bytes()
+                    if raw:
+                        self.client.upload_face_preview_bytes(raw)
+                    elapsed = time.monotonic() - t0
+                    if elapsed < 0.12:
+                        self._preview_stop.wait(0.12 - elapsed)
             finally:
                 streamer.close()
         except Exception as e:
@@ -157,9 +267,12 @@ class CloudSync:
         try:
             ok, msg, count = run_enrollment(
                 count=100,
-                interval=1.0,
-                preview_cb=lambda frame: self.client.upload_face_preview(frame),
+                interval=0.35,
+                preview_cb=lambda raw: self.client.upload_face_preview_bytes(raw),
+                raw_preview=True,
             )
+            if ok and self._firmware is not None:
+                self._firmware.reload_face_model()
             self.client.report_face_status("trained" if ok else "failed", count)
             print("[cloud] face enrollment:", msg)
         except Exception as e:
@@ -168,12 +281,16 @@ class CloudSync:
 
     def _ota_loop(self):
         from ota import OtaUpdater, current_version
+
         updater = OtaUpdater(self.client)
         while not self._stop.is_set():
             try:
                 meta = updater.check()
                 if meta and meta[0] != current_version():
-                    print("[cloud] firmware update: %s -> %s" % (current_version(), meta[0]))
+                    print(
+                        "[cloud] firmware update: %s -> %s"
+                        % (current_version(), meta[0])
+                    )
                     updated, msg = updater.update()
                     print("[cloud] OTA:", msg)
                     if updated:
@@ -185,7 +302,10 @@ class CloudSync:
     def _heartbeat_loop(self):
         while not self._stop.is_set():
             try:
-                ok, body = self.client.heartbeat(self.firmware)
+                door_open = (
+                    self._firmware.door_open if self._firmware is not None else None
+                )
+                ok, body = self.client.heartbeat(self.firmware, door_open=door_open)
                 if ok and self._firmware is not None:
                     self._apply_mode(body)
             except Exception as e:
@@ -193,7 +313,6 @@ class CloudSync:
             self._stop.wait(self.heartbeat_interval)
 
     def _apply_mode(self, body):
-        import json
         try:
             mode = json.loads(body).get("mode")
         except Exception:
@@ -208,13 +327,18 @@ class CloudSync:
             try:
                 sent, remaining = self.queue.flush()
                 if sent:
-                    print("[cloud] flushed %d event(s), %d remaining" % (sent, remaining))
+                    print(
+                        "[cloud] flushed %d event(s), %d remaining"
+                        % (sent, remaining)
+                    )
             except Exception as e:
                 print("[cloud] flush error:", e)
             self._stop.wait(self.flush_interval)
 
     def stop(self):
+        self._preview_stop.set()
         self._stop.set()
+        self._door_signal.set()
         if self.gsm is not None:
             try:
                 self.gsm.close()

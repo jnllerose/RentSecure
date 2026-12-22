@@ -38,25 +38,39 @@ class OfflineQueue:
                     details TEXT,
                     image_url TEXT,
                     media_path TEXT,
+                    video_url TEXT,
+                    video_path TEXT,
                     created_at TEXT NOT NULL
                 )
                 """
             )
-            # Migrate older queue files that predate the media_path column.
             cols = [
                 r[1] for r in conn.execute("PRAGMA table_info(pending_events)").fetchall()
             ]
             if "media_path" not in cols:
                 conn.execute("ALTER TABLE pending_events ADD COLUMN media_path TEXT")
+            if "video_url" not in cols:
+                conn.execute("ALTER TABLE pending_events ADD COLUMN video_url TEXT")
+            if "video_path" not in cols:
+                conn.execute("ALTER TABLE pending_events ADD COLUMN video_path TEXT")
             conn.commit()
 
-    def enqueue(self, event_type, title, details="", image_url=None, media_path=None):
+    def enqueue(
+        self,
+        event_type,
+        title,
+        details="",
+        image_url=None,
+        media_path=None,
+        video_url=None,
+        video_path=None,
+    ):
         event_id = uuid.uuid4().hex
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO pending_events "
-                "(id, event_type, title, details, image_url, media_path, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(id, event_type, title, details, image_url, media_path, video_url, video_path, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     event_id,
                     event_type,
@@ -64,6 +78,8 @@ class OfflineQueue:
                     details,
                     image_url,
                     media_path,
+                    video_url,
+                    video_path,
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
@@ -86,9 +102,6 @@ class OfflineQueue:
         if self.client is None or not rows:
             return 0, len(rows)
 
-        # Resolve media first: upload any queued snapshot/video files. If the
-        # upload fails (e.g. S3 down), the event still goes out without media —
-        # the local file stays on disk.
         resolved = []
         for row in rows:
             image_url = row["image_url"]
@@ -96,16 +109,22 @@ class OfflineQueue:
                 ok, object_key = self.client.upload_media(row["media_path"])
                 if ok:
                     image_url = object_key
-            resolved.append((row, image_url))
+            video_url = row.get("video_url")
+            if row.get("video_path"):
+                ok, object_key = self.client.upload_media(row["video_path"])
+                if ok:
+                    video_url = object_key
+            resolved.append((row, image_url, video_url))
 
         events = [
             {
                 "type": r["event_type"],
                 "title": r["title"],
                 "details": r["details"],
-                "image_url": url,
+                "image_url": img_url,
+                "video_url": vid_url,
             }
-            for r, url in resolved
+            for r, img_url, vid_url in resolved
         ]
 
         ok, _ = self.client.send_events_batch(events)
@@ -113,7 +132,7 @@ class OfflineQueue:
             return 0, len(rows)
 
         with self._lock, self._connect() as conn:
-            for r, _url in resolved:
+            for r, _img, _vid in resolved:
                 conn.execute("DELETE FROM pending_events WHERE id = ?", (r["id"],))
             conn.commit()
         return len(resolved), 0

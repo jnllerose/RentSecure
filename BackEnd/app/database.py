@@ -3,7 +3,7 @@ import secrets
 from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from . import config
@@ -33,10 +33,36 @@ def _get_session_local():
     return _SessionLocal
 
 
+def _migrate_missing_columns(engine) -> None:
+    """Safely add new columns to existing DBs even if Alembic wasn't run manually."""
+    inspector = inspect(engine)
+    migrations = {
+        "device_state": [
+            ("door_open", "BOOLEAN"),
+            ("door_updated_at", "VARCHAR"),
+        ],
+        "broadcasts_events": [
+            ("video_url", "VARCHAR"),
+        ],
+    }
+    with engine.begin() as conn:
+        for table, cols in migrations.items():
+            if not inspector.has_table(table):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for col_name, col_type in cols:
+                if col_name not in existing:
+                    conn.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
+                    )
+
+
 def init_db() -> None:
     if config.database_url().startswith("sqlite"):
         Path(config.database_path()).parent.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(_get_engine())
+    engine = _get_engine()
+    Base.metadata.create_all(engine)
+    _migrate_missing_columns(engine)
     with _get_session_local()() as db:
         _ensure_service_user(db)
         _ensure_device_state(db)

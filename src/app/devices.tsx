@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -48,6 +48,7 @@ export default function DevicesScreen() {
   const [preview, setPreview] = useState<string | null>(null);
   const [phase, setPhase] = useState<'idle' | 'preview' | 'collecting'>('idle');
   const [guidance, setGuidance] = useState('');
+  const lastPreviewAtRef = useRef<string | null>(null);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -156,6 +157,7 @@ export default function DevicesScreen() {
   async function startPreview() {
     try {
       await api.startFaceEnrollment();
+      lastPreviewAtRef.current = null;
       setPhase('preview');
       setPreview(null);
       setGuidance('');
@@ -183,15 +185,24 @@ export default function DevicesScreen() {
   useEffect(() => {
     if (phase !== 'preview' && phase !== 'collecting') return;
     let active = true;
-    const timer = setInterval(async () => {
-      try {
-        const p = await api.getFacePreview();
-        if (active && p.frame) setPreview(p.frame);
-      } catch {}
-    }, 1000);
+
+    async function pollPreview() {
+      while (active) {
+        try {
+          const p = await api.getFacePreview(lastPreviewAtRef.current);
+          if (!active) break;
+          if (!p.unchanged && p.frame) {
+            setPreview(p.frame);
+            if (p.updated_at) lastPreviewAtRef.current = p.updated_at;
+          }
+        } catch {}
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+    }
+
+    void pollPreview();
     return () => {
       active = false;
-      clearInterval(timer);
     };
   }, [phase]);
 
@@ -248,6 +259,7 @@ export default function DevicesScreen() {
             <Image
               source={{ uri: `data:image/jpeg;base64,${preview}` }}
               style={styles.preview}
+              fadeDuration={0}
             />
           )}
           {phase === 'collecting' && (
@@ -268,7 +280,7 @@ export default function DevicesScreen() {
         <View style={styles.infoCard}>
           <Text style={styles.infoTitle}>How to pair your device</Text>
           <Text style={styles.infoText}>
-            During Wi-Fi setup, the Pi shows a pairing QR code. Tap "Scan QR"
+            During Wi-Fi setup, the Pi shows a pairing QR code. Tap &ldquo;Scan QR&rdquo;
             below and point your camera at it. You can also enter the device ID
             and secret manually (run python3 device_identity.py on the Pi).
           </Text>

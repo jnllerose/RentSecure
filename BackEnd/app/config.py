@@ -72,6 +72,13 @@ def s3_region() -> str:
     return os.environ.get("S3_REGION", "ap-northeast-1")
 
 
+def media_dir() -> Path:
+    configured = os.environ.get("MEDIA_DIR")
+    if configured:
+        return Path(configured)
+    return BACKEND_DIR / "media"
+
+
 def firmware_version() -> str | None:
     return os.environ.get("FIRMWARE_VERSION") or None
 

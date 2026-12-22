@@ -1,7 +1,7 @@
 """SQLAlchemy ORM models for RentSecure."""
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -41,6 +41,7 @@ class BroadcastEvent(Base):
     title = Column(String, nullable=False, default="")
     event_details = Column(Text, nullable=True)
     image_url = Column(String, nullable=True)
+    video_url = Column(String, nullable=True)
     timestamp = Column(String, nullable=True)
 
 
@@ -58,6 +59,8 @@ class DeviceState(Base):
     last_seen = Column(String, nullable=True)
     firmware = Column(String, nullable=True)
     mode = Column(String, nullable=True)
+    door_open = Column(Boolean, nullable=True)
+    door_updated_at = Column(String, nullable=True)
 
 
 class Device(Base):

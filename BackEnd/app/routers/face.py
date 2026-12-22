@@ -6,12 +6,14 @@ trained model, and the Pi downloads it (device auth).
 """
 import base64
 import io
+import json
+import os
 import re
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from .. import auth, storage
@@ -217,28 +219,54 @@ def start_face_enrollment(
 
 
 @router.post("/device/face-preview")
-def upload_face_preview(
-    payload: FacePreviewIn,
+async def upload_face_preview(
+    request: Request,
     device: dict = Depends(require_device),
 ):
     """The Pi streams a downscaled frame during capture so the app can show it."""
     owner = device.get("owner_user_id")
     if owner is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Device not bound")
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw = await request.body()
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty preview")
+
+    if "image/jpeg" in content_type or "application/octet-stream" in content_type:
+        img_bytes = raw
+    else:
+        try:
+            payload = FacePreviewIn.model_validate(json.loads(raw))
+            img_bytes = base64.b64decode(payload.frame, validate=True)
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid preview payload")
+
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    (PREVIEW_DIR / ("owner_%d.jpg" % owner)).write_bytes(base64.b64decode(payload.frame))
+    target = PREVIEW_DIR / ("owner_%d.jpg" % owner)
+    tmp = PREVIEW_DIR / ("owner_%d.jpg.%d.tmp" % (owner, os.getpid()))
+    tmp.write_bytes(img_bytes)
+    os.replace(tmp, target)
     return {"ok": True}
 
 
 @router.get("/face-preview")
-def get_face_preview(user: dict = Depends(auth.get_current_user)):
+def get_face_preview(
+    since: str | None = Query(default=None),
+    user: dict = Depends(auth.get_current_user),
+):
     """The app polls this for a live preview during face capture."""
     path = PREVIEW_DIR / ("owner_%d.jpg" % user["user_id"])
     if not path.exists():
-        return {"frame": None, "updated_at": None}
+        return {"frame": None, "updated_at": None, "unchanged": False}
+    stat = path.stat()
+    updated_at = str(stat.st_mtime_ns)
+    if since is not None and since == updated_at:
+        return {"frame": None, "updated_at": updated_at, "unchanged": True}
     return {
         "frame": base64.b64encode(path.read_bytes()).decode(),
-        "updated_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+        "updated_at": updated_at,
+        "unchanged": False,
     }
 
 

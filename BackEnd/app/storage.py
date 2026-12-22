@@ -1,13 +1,58 @@
-"""S3 storage for event media via presigned URLs.
+"""S3 storage (with local-disk fallback) for event media.
 
 boto3 is imported lazily so dev/test environments without AWS credentials
-still start fine — media features are simply disabled until S3_BUCKET is set.
+still start fine — S3 presign endpoints stay disabled until S3_BUCKET is set,
+while direct device media upload/download falls back to local disk storage.
 """
+import hashlib
+import hmac
+import time
+from pathlib import Path
+
 from . import config
 
 
 def is_enabled() -> bool:
     return bool(config.s3_bucket())
+
+
+def local_put_object(object_key: str, data: bytes) -> Path:
+    root = config.media_dir().resolve()
+    dest = (root / object_key).resolve()
+    if root not in dest.parents:
+        raise ValueError("Invalid media path")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return dest
+
+
+def local_resolve(object_key: str) -> Path | None:
+    root = config.media_dir().resolve()
+    target = (root / object_key).resolve()
+    if root not in target.parents or not target.is_file():
+        return None
+    return target
+
+
+def _sign_token(object_key: str, exp: int) -> str:
+    msg = f"{object_key}:{exp}".encode("utf-8")
+    return hmac.new(config.jwt_secret().encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def sign_local_url(base_url: str, object_key: str, expires: int = 3600) -> str:
+    from urllib.parse import urlencode
+
+    exp = int(time.time()) + expires
+    sig = _sign_token(object_key, exp)
+    qs = urlencode({"key": object_key, "exp": exp, "sig": sig})
+    return f"{base_url.rstrip('/')}/api/uploads/file?{qs}"
+
+
+def verify_local_signature(object_key: str, exp: int, sig: str) -> bool:
+    if exp < int(time.time()):
+        return False
+    expected = _sign_token(object_key, exp)
+    return hmac.compare_digest(expected, sig)
 
 
 def _client():

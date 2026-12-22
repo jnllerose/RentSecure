@@ -63,6 +63,9 @@ class AuthedClient:
     def put(self, *a, **kw):
         return self._request("put", *a, **kw)
 
+    def patch(self, *a, **kw):
+        return self._request("patch", *a, **kw)
+
     def delete(self, *a, **kw):
         return self._request("delete", *a, **kw)
 
@@ -489,3 +492,96 @@ def test_device_goes_offline(client, device_headers, monkeypatch):
     client.post("/api/device/heartbeat", json={}, headers=device_headers)
     monkeypatch.setenv("DEVICE_OFFLINE_AFTER_SECONDS", "-1")
     assert client.get("/api/device/status").json()["status"] == "Offline"
+
+
+def test_door_status_via_heartbeat_and_endpoint(client, device_headers):
+    assert client.get("/api/device/status").json()["door_open"] is None
+
+    hb = client.post(
+        "/api/device/heartbeat",
+        json={"firmware": "1.0.3", "door_open": True},
+        headers=device_headers,
+    )
+    assert hb.status_code == 200
+    st = client.get("/api/device/status").json()
+    assert st["door_open"] is True
+    assert st["door_updated_at"] is not None
+
+    door = client.post(
+        "/api/device/door",
+        json={"door_open": False},
+        headers=device_headers,
+    )
+    assert door.status_code == 200
+    assert client.get("/api/device/status").json()["door_open"] is False
+
+
+def test_fast_face_preview_raw_jpeg_and_since(client, device_headers, tmp_path, monkeypatch):
+    from app.routers import face
+
+    monkeypatch.setattr(face, "PREVIEW_DIR", tmp_path / "previews")
+    jpeg_bytes = b"\xff\xd8\xff\xe0fake-jpeg-data\xff\xd9"
+
+    up = client.post(
+        "/api/device/face-preview",
+        content=jpeg_bytes,
+        headers={**device_headers, "Content-Type": "image/jpeg"},
+    )
+    assert up.status_code == 200
+
+    first = client.get("/api/face-preview").json()
+    assert first["unchanged"] is False
+    assert first["frame"] is not None
+    assert first["updated_at"] is not None
+
+    second = client.get(
+        "/api/face-preview", params={"since": first["updated_at"]}
+    ).json()
+    assert second["unchanged"] is True
+    assert second["frame"] is None
+
+
+def test_local_media_upload_and_event_video_patch(client, device_headers, tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIA_DIR", str(tmp_path / "media"))
+    video_bytes = b"\x00\x00\x00\x18ftypmp42fake-mp4"
+
+    up = client.post(
+        "/api/device/media/upload",
+        params={"filename": "intrusion_1.mp4"},
+        content=video_bytes,
+        headers={**device_headers, "Content-Type": "video/mp4"},
+    )
+    assert up.status_code == 201
+    object_key = up.json()["object_key"]
+
+    ev = client.post(
+        "/api/device/events",
+        json={"type": "Intrusion", "title": "Unregistered person", "details": "recording"},
+        headers=device_headers,
+    )
+    assert ev.status_code == 201
+    event_id = ev.json()["id"]
+
+    patched = client.patch(
+        f"/api/device/events/{event_id}",
+        json={"video_url": object_key, "details": "8s clip attached"},
+        headers=device_headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["video_url"] == object_key
+    assert patched.json()["details"] == "8s clip attached"
+
+    dl_meta = client.get("/api/uploads/presign", params={"key": object_key})
+    assert dl_meta.status_code == 200
+    dl_url = dl_meta.json()["url"]
+    assert "/api/uploads/file?" in dl_url
+
+    # Strip scheme+host for TestClient relative request
+    path_and_query = "/" + dl_url.split("/", 3)[3]
+    file_resp = client.get(path_and_query)
+    assert file_resp.status_code == 200
+    assert file_resp.content == video_bytes
+
+    # Tampered signature is rejected
+    bad_resp = client.get(path_and_query + "0")
+    assert bad_resp.status_code == 403

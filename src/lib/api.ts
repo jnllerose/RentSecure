@@ -10,6 +10,7 @@ export type SecurityEvent = {
   details: string;
   created_at: string;
   image_url: string | null;
+  video_url: string | null;
 };
 
 export type Contact = {
@@ -31,6 +32,8 @@ export type DeviceStatus = {
   last_seen: string | null;
   firmware: string | null;
   mode: SecurityMode;
+  door_open: boolean | null;
+  door_updated_at: string | null;
 };
 
 const API_BASE_URL = (
@@ -86,10 +89,11 @@ async function refreshAccessToken(): Promise<boolean> {
 
 async function request<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  timeoutMs: number = REQUEST_TIMEOUT_MS
 ): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     let response: Response;
@@ -171,9 +175,11 @@ export const api = {
     request<{ status: string; device_id: string }>('/api/face-enrollment/start', {
       method: 'POST',
     }),
-  getFacePreview: () =>
-    request<{ frame: string | null; updated_at: string | null }>(
-      '/api/face-preview'
+  getFacePreview: (since?: string | null) =>
+    request<{ frame: string | null; updated_at: string | null; unchanged?: boolean }>(
+      since ? `/api/face-preview?since=${encodeURIComponent(since)}` : '/api/face-preview',
+      {},
+      4_000
     ),
   getEvents: () => request<SecurityEvent[]>('/api/events'),
   createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>

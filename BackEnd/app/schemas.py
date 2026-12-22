@@ -14,6 +14,13 @@ class EventCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     details: str = Field(default="", max_length=2000)
     image_url: str | None = Field(default=None, max_length=500)
+    video_url: str | None = Field(default=None, max_length=500)
+
+
+class EventUpdate(BaseModel):
+    details: str | None = Field(default=None, max_length=2000)
+    image_url: str | None = Field(default=None, max_length=500)
+    video_url: str | None = Field(default=None, max_length=500)
 
 
 class EventOut(BaseModel):
@@ -23,6 +30,7 @@ class EventOut(BaseModel):
     details: str
     created_at: str
     image_url: str | None = None
+    video_url: str | None = None
 
 
 class EventBatchIn(BaseModel):
@@ -100,10 +108,17 @@ class DeviceStatusOut(BaseModel):
     last_seen: str | None
     firmware: str | None
     mode: SecurityMode | None
+    door_open: bool | None = None
+    door_updated_at: str | None = None
 
 
 class HeartbeatIn(BaseModel):
     firmware: str | None = Field(default=None, max_length=50)
+    door_open: bool | None = None
+
+
+class DoorStatusIn(BaseModel):
+    door_open: bool
 
 
 class FirmwareOut(BaseModel):

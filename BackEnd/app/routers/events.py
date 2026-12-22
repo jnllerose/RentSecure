@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .. import auth
 from ..database import get_db, get_service_user_id
 from ..models import BroadcastEvent
-from ..schemas import EventCreate, EventOut, EventType
+from ..schemas import EventCreate, EventOut, EventType, EventUpdate
 
 router = APIRouter(
     prefix="/api/events",
@@ -27,6 +27,7 @@ def _to_out(event: BroadcastEvent) -> EventOut:
         details=event.event_details or "",
         created_at=event.timestamp,
         image_url=event.image_url,
+        video_url=event.video_url,
     )
 
 
@@ -40,6 +41,7 @@ def insert_events(db: Session, payloads: list[EventCreate]) -> list[EventOut]:
             title=payload.title,
             event_details=payload.details,
             image_url=payload.image_url,
+            video_url=payload.video_url,
             timestamp=utc_now(),
         )
         db.add(event)
@@ -52,6 +54,28 @@ def insert_events(db: Session, payloads: list[EventCreate]) -> list[EventOut]:
 
 def insert_event(db: Session, payload: EventCreate) -> EventOut:
     return insert_events(db, [payload])[0]
+
+
+def update_event(db: Session, event_id: int, payload: EventUpdate) -> EventOut | None:
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == get_service_user_id(db),
+        )
+        .first()
+    )
+    if event is None:
+        return None
+    if payload.details is not None:
+        event.event_details = payload.details
+    if payload.image_url is not None:
+        event.image_url = payload.image_url
+    if payload.video_url is not None:
+        event.video_url = payload.video_url
+    db.commit()
+    db.refresh(event)
+    return _to_out(event)
 
 
 @router.get("", response_model=list[EventOut])

@@ -1,11 +1,13 @@
 
 import { useFocusEffect } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -42,10 +44,51 @@ function MediaImage({ objectKey }: { objectKey: string }) {
   return <Image source={{ uri: url }} style={styles.mediaImage} />;
 }
 
+function MediaVideoPlayer({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = false;
+  });
+
+  return (
+    <View style={styles.videoWrap}>
+      <VideoView
+        player={player}
+        style={styles.mediaVideo}
+        contentFit="contain"
+        nativeControls
+        fullscreenOptions={{ enable: true }}
+        surfaceType="textureView"
+      />
+      <Text style={styles.videoCaption}>8s intrusion clip</Text>
+    </View>
+  );
+}
+
+function MediaVideo({ objectKey }: { objectKey: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getMediaUrl(objectKey)
+      .then((r) => {
+        if (active) setUrl(r.url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [objectKey]);
+
+  if (!url) return null;
+  return <MediaVideoPlayer uri={url} />;
+}
+
 export default function EventsScreen() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [filter, setFilter] = useState<FilterType>('All');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const loadEvents = useCallback(async () => {
     try {
@@ -66,6 +109,15 @@ export default function EventsScreen() {
       loadEvents();
     }, [loadEvents])
   );
+
+  async function onRefresh() {
+    setRefreshing(true);
+    try {
+      await loadEvents();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function clearHistory() {
     Alert.alert(
@@ -133,6 +185,9 @@ export default function EventsScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />
+        }
       >
         <View style={styles.topRow}>
           <View style={styles.headingArea}>
@@ -242,9 +297,15 @@ export default function EventsScreen() {
                   {event.details}
                 </Text>
 
-                {event.image_url != null && (
+                {event.image_url != null && !event.image_url.endsWith('.mp4') && (
                   <MediaImage objectKey={event.image_url} />
                 )}
+
+                {event.video_url != null ? (
+                  <MediaVideo objectKey={event.video_url} />
+                ) : event.image_url != null && event.image_url.endsWith('.mp4') ? (
+                  <MediaVideo objectKey={event.image_url} />
+                ) : null}
 
                 <Text style={styles.eventDate}>
                   {formatDate(event.created_at)}
@@ -460,6 +521,21 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginTop: 10,
     backgroundColor: '#EDF1EE',
+  },
+  videoWrap: {
+    marginTop: 10,
+  },
+  mediaVideo: {
+    width: '100%',
+    height: 200,
+    borderRadius: 10,
+    backgroundColor: '#0F1420',
+  },
+  videoCaption: {
+    color: '#78877F',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 5,
   },
   testSection: {
     marginTop: 28,

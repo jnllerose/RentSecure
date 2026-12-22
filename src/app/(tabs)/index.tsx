@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import {
   Alert,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +16,7 @@ export default function HomeScreen() {
   const [selectedMode, setSelectedMode] = useState<SecurityMode>(null);
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -36,8 +38,21 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadDashboard();
+      const timer = setInterval(() => {
+        void loadDashboard();
+      }, 3000);
+      return () => clearInterval(timer);
     }, [loadDashboard])
   );
+
+  async function onRefresh() {
+    setRefreshing(true);
+    try {
+      await loadDashboard();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function selectMode(mode: Exclude<SecurityMode, null>) {
     try {
@@ -53,10 +68,22 @@ export default function HomeScreen() {
     }
   }
 
+  const isOnline = deviceStatus?.status === 'Online';
+  const doorOpen = deviceStatus?.door_open;
+  const doorBadge =
+    doorOpen === true
+      ? { label: 'Open', color: '#B45335', bg: '#FCE9E3', dot: '#D9534F' }
+      : doorOpen === false
+        ? { label: 'Closed', color: '#176548', bg: '#DDEFE6', dot: '#287252' }
+        : { label: 'Unknown', color: '#93681D', bg: '#FFF3D8', dot: '#D6A13D' };
+
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />
+      }
     >
       {/* Header */}
       <View style={styles.header}>
@@ -71,7 +98,12 @@ export default function HomeScreen() {
         <Text style={styles.sectionLabel}>DEVICE STATUS</Text>
 
         <View style={styles.statusRow}>
-          <View style={styles.statusDot} />
+          <View
+            style={[
+              styles.statusDot,
+              { backgroundColor: isOnline ? '#287252' : '#D6A13D' },
+            ]}
+          />
 
           <View style={styles.statusInfo}>
             <Text style={styles.cardTitle}>Security device</Text>
@@ -82,8 +114,37 @@ export default function HomeScreen() {
             </Text>
           </View>
 
-          <Text style={styles.unknown}>
+          <Text
+            style={[
+              styles.unknown,
+              isOnline && { color: '#176548', backgroundColor: '#DDEFE6' },
+            ]}
+          >
             {deviceStatus?.status ?? 'Unknown'}
+          </Text>
+        </View>
+
+        <View style={styles.divider} />
+
+        <View style={styles.statusRow}>
+          <View style={[styles.statusDot, { backgroundColor: doorBadge.dot }]} />
+
+          <View style={styles.statusInfo}>
+            <Text style={styles.cardTitle}>Home Door</Text>
+            <Text style={styles.muted}>
+              {deviceStatus?.door_updated_at
+                ? `Updated ${new Date(deviceStatus.door_updated_at).toLocaleTimeString()}`
+                : 'Waiting for reed sensor reading'}
+            </Text>
+          </View>
+
+          <Text
+            style={[
+              styles.unknown,
+              { color: doorBadge.color, backgroundColor: doorBadge.bg },
+            ]}
+          >
+            {doorBadge.label}
           </Text>
         </View>
 
