@@ -18,19 +18,30 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { api, type Device } from '@/lib/api';
 
 const GUIDANCE = ['Look straight', 'Turn left', 'Turn right', 'Look up', 'Look down'];
+const TARGET_FACE_COUNT = 50;
 
-function faceStatusInfo(status: string | null): { label: string; color: string } {
+function faceStatusInfo(
+  status: string | null,
+  label?: string | null
+): { label: string; color: string } {
   switch (status) {
     case 'trained':
-      return { label: 'Face trained', color: '#287252' };
+      return {
+        label: label ? `Face trained (${label})` : 'Face trained',
+        color: '#287252',
+      };
+    case 'training':
+      return { label: 'Training model…', color: '#93681D' };
+    case 'collected':
+      return { label: 'Ready to name', color: '#93681D' };
     case 'in_progress':
-      return { label: 'Training…', color: '#93681D' };
-    case 'capturing':
       return { label: 'Capturing…', color: '#93681D' };
+    case 'capturing':
+      return { label: 'Starting capture…', color: '#93681D' };
     case 'pending':
       return { label: 'Preview…', color: '#93681D' };
     case 'failed':
-      return { label: 'Training failed', color: '#C24141' };
+      return { label: 'Enrollment failed', color: '#C24141' };
     default:
       return { label: 'Face not enrolled', color: '#78877F' };
   }
@@ -46,13 +57,30 @@ export default function DevicesScreen() {
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [preview, setPreview] = useState<string | null>(null);
-  const [phase, setPhase] = useState<'idle' | 'preview' | 'collecting'>('idle');
+  const [phase, setPhase] = useState<
+    'idle' | 'preview' | 'collecting' | 'naming' | 'training'
+  >('idle');
   const [guidance, setGuidance] = useState('');
+  const [capturedCount, setCapturedCount] = useState(0);
+  const [faceName, setFaceName] = useState('');
+  const [submittingName, setSubmittingName] = useState(false);
   const lastPreviewAtRef = useRef<string | null>(null);
 
   const loadDevices = useCallback(async () => {
     try {
-      setDevices(await api.getDevices());
+      const list = await api.getDevices();
+      setDevices(list);
+      const primary = list[0];
+      if (primary) {
+        if (primary.face_status === 'collected') {
+          setCapturedCount(primary.face_image_count ?? 0);
+          setPhase('naming');
+        } else if (primary.face_status === 'training') {
+          setCapturedCount(primary.face_image_count ?? 0);
+          if (primary.face_label) setFaceName(primary.face_label);
+          setPhase('training');
+        }
+      }
     } catch (e) {
       Alert.alert(
         'Error',
@@ -158,6 +186,8 @@ export default function DevicesScreen() {
     try {
       await api.startFaceEnrollment();
       lastPreviewAtRef.current = null;
+      setCapturedCount(0);
+      setFaceName('');
       setPhase('preview');
       setPreview(null);
       setGuidance('');
@@ -172,6 +202,7 @@ export default function DevicesScreen() {
   async function startCollection() {
     try {
       await api.startFaceCollection();
+      setCapturedCount(0);
       setPhase('collecting');
       setGuidance(GUIDANCE[0]);
     } catch (e) {
@@ -180,6 +211,37 @@ export default function DevicesScreen() {
         e instanceof Error ? e.message : 'Could not start collection.'
       );
     }
+  }
+
+  async function confirmFaceName() {
+    const clean = faceName.trim();
+    if (!clean) {
+      Alert.alert('Name required', 'Enter a name for this face before training.');
+      return;
+    }
+    setSubmittingName(true);
+    try {
+      await api.confirmFaceEnrollment(clean);
+      setPhase('training');
+    } catch (e) {
+      Alert.alert(
+        'Error',
+        e instanceof Error ? e.message : 'Could not start model training.'
+      );
+    } finally {
+      setSubmittingName(false);
+    }
+  }
+
+  async function cancelEnrollment() {
+    try {
+      await api.cancelFaceEnrollment();
+    } catch {}
+    setPhase('idle');
+    setPreview(null);
+    setGuidance('');
+    setCapturedCount(0);
+    await loadDevices();
   }
 
   useEffect(() => {
@@ -207,30 +269,51 @@ export default function DevicesScreen() {
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== 'collecting') return;
+    if (phase !== 'collecting' && phase !== 'training') return;
     let i = 0;
     let active = true;
     const timer = setInterval(async () => {
-      setGuidance(GUIDANCE[i % GUIDANCE.length]);
-      i++;
+      if (phase === 'collecting') {
+        setGuidance(GUIDANCE[Math.floor(i / 2) % GUIDANCE.length]);
+        i++;
+      }
       try {
         const list = await api.getDevices();
+        if (!active) return;
+        setDevices(list);
         const d = list[0];
-        if (d && (d.face_status === 'trained' || d.face_status === 'failed')) {
-          if (active) {
-            setPhase('idle');
-            setPreview(null);
-            setGuidance('');
-            await loadDevices();
-          }
+        if (!d) return;
+        if (d.face_image_count != null) {
+          setCapturedCount(d.face_image_count);
+        }
+        if (phase === 'collecting' && d.face_status === 'collected') {
+          setPhase('naming');
+          setPreview(null);
+          setGuidance('');
+        } else if (d.face_status === 'trained') {
+          setPhase('idle');
+          setPreview(null);
+          setGuidance('');
+          Alert.alert(
+            'Face Registered',
+            `${d.face_label || 'Face'} trained with ${d.face_image_count ?? 0} images.`
+          );
+        } else if (d.face_status === 'failed') {
+          setPhase('idle');
+          setPreview(null);
+          setGuidance('');
+          Alert.alert(
+            'Capture Failed',
+            'Not enough clear face frames were detected. Try again in better light.'
+          );
         }
       } catch {}
-    }, 1500);
+    }, 800);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [phase, loadDevices]);
+  }, [phase]);
 
   return (
     <KeyboardAvoidingView
@@ -247,15 +330,19 @@ export default function DevicesScreen() {
         </Text>
 
         <View style={styles.faceNoteCard}>
-          <Text style={styles.faceNoteTitle}>Register your face</Text>
+          <Text style={styles.faceNoteTitle}>Register a face</Text>
           <Text style={styles.faceNoteText}>
             {phase === 'idle'
-              ? 'Tap "Register face" for a live preview, then "Start collecting" to capture.'
+              ? 'Tap "Register face" for a live preview, capture 50 frames, then name the person.'
               : phase === 'preview'
-                ? 'Position your face in the preview, then tap "Start collecting".'
-                : 'Follow the guidance: look straight, left, right, up, and down.'}
+                ? 'Position the face in the preview, then tap "Start collecting".'
+                : phase === 'collecting'
+                  ? 'Slowly look straight, left, right, up, and down while frames are captured.'
+                  : phase === 'naming'
+                    ? `Collected ${capturedCount} face frames. Enter the person's name to train the model.`
+                    : `Training model for ${faceName || 'person'}…`}
           </Text>
-          {preview != null && phase !== 'idle' && (
+          {preview != null && (phase === 'preview' || phase === 'collecting') && (
             <Image
               source={{ uri: `data:image/jpeg;base64,${preview}` }}
               style={styles.preview}
@@ -263,7 +350,60 @@ export default function DevicesScreen() {
             />
           )}
           {phase === 'collecting' && (
-            <Text style={styles.guidance}>{guidance}</Text>
+            <View style={styles.progressWrap}>
+              <View style={styles.progressHeader}>
+                <Text style={styles.guidance}>{guidance}</Text>
+                <Text style={styles.countBadge}>
+                  {capturedCount} / {TARGET_FACE_COUNT}
+                </Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.min(
+                        100,
+                        Math.round((capturedCount / TARGET_FACE_COUNT) * 100)
+                      )}%`,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          )}
+          {phase === 'naming' && (
+            <View style={styles.nameBox}>
+              <Text style={styles.label}>Person&apos;s name</Text>
+              <TextInput
+                style={styles.input}
+                value={faceName}
+                onChangeText={setFaceName}
+                placeholder="e.g. Edimar (Owner)"
+                placeholderTextColor="#94A39B"
+                autoCapitalize="words"
+                maxLength={60}
+              />
+              <Pressable
+                style={[styles.dashboardButton, submittingName && styles.disabled]}
+                onPress={confirmFaceName}
+                disabled={submittingName}
+              >
+                {submittingName ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.dashboardButtonText}>Save &amp; Train Model</Text>
+                )}
+              </Pressable>
+            </View>
+          )}
+          {phase === 'training' && (
+            <View style={styles.trainingRow}>
+              <ActivityIndicator color="#287252" />
+              <Text style={styles.trainingText}>
+                Training on Pi ({capturedCount} faces)…
+              </Text>
+            </View>
           )}
           {phase === 'idle' && (
             <Pressable style={styles.dashboardButton} onPress={startPreview}>
@@ -273,6 +413,11 @@ export default function DevicesScreen() {
           {phase === 'preview' && (
             <Pressable style={styles.dashboardButton} onPress={startCollection}>
               <Text style={styles.dashboardButtonText}>Start collecting</Text>
+            </Pressable>
+          )}
+          {phase !== 'idle' && phase !== 'training' && (
+            <Pressable style={styles.cancelButton} onPress={cancelEnrollment}>
+              <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
           )}
         </View>
@@ -374,7 +519,7 @@ export default function DevicesScreen() {
           </View>
         ) : (
           devices.map((device) => {
-            const info = faceStatusInfo(device.face_status);
+            const info = faceStatusInfo(device.face_status, device.face_label);
             return (
               <View key={device.device_id} style={styles.deviceCard}>
                 <View style={styles.deviceInfo}>
@@ -487,10 +632,47 @@ const styles = StyleSheet.create({
   },
   guidance: {
     color: '#93681D',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    textAlign: 'center',
+  },
+  progressWrap: {
     marginTop: 12,
+  },
+  progressHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  countBadge: {
+    color: '#20392F',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: 6,
+    backgroundColor: '#EBD9B0',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 8,
+    borderRadius: 6,
+    backgroundColor: '#287252',
+  },
+  nameBox: {
+    marginTop: 12,
+  },
+  trainingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  trainingText: {
+    color: '#20392F',
+    fontSize: 13,
+    fontWeight: '700',
   },
   formCard: {
     backgroundColor: '#FFFFFF',

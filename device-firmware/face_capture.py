@@ -1,18 +1,32 @@
 #!/usr/bin/env python3
-"""face_capture.py — capture + train the owner's face, triggered from the app.
+"""face_capture.py — capture + train a face, triggered from the app.
 
 Runs inside the firmware process so it owns the camera (no conflict with the
-web dashboard). Provides a low-latency live preview stream and a guided capture
-burst, then trains the LBPH model on-device.
+web dashboard). Provides a low-latency live preview stream, a bounded capture
+burst with live count reporting, and post-capture naming + on-device LBPH
+training.
 """
 
 import base64
+import re
+import shutil
 import time
 from pathlib import Path
 
 import cv2
 
 from config import CAMERA, TRAINING
+
+DEFAULT_CAPTURE_COUNT = 50
+
+
+def _staging_dir() -> Path:
+    return Path(TRAINING["face_dir"]).parent / "_pending"
+
+
+def _safe_name(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9 _-]", "", (name or "").strip()).strip()
+    return cleaned or "owner"
 
 
 class PreviewStreamer:
@@ -52,23 +66,28 @@ class PreviewStreamer:
 
 
 def capture_faces(
-    name="owner",
-    count=100,
-    interval=0.35,
+    name=None,
+    count=DEFAULT_CAPTURE_COUNT,
+    interval=0.25,
+    max_duration=35.0,
     preview_cb=None,
+    progress_cb=None,
+    cancel_check=None,
     preview_interval=0.12,
     raw_preview=False,
 ):
-    """Capture `count` frames that contain a face while streaming smooth preview.
+    """Capture up to `count` face frames within `max_duration` seconds.
 
-    `interval` controls how often a face crop is saved for training, while
-    `preview_interval` keeps the live preview smooth (~8 FPS) in between saves.
+    If `name` is None, frames are staged in `_pending/` so the user can name
+    the person after capturing. Calls `progress_cb(captured)` live.
     """
     from picamera2 import Picamera2
 
     from models import largest_face
 
-    out_dir = Path(TRAINING["face_dir"]) / name
+    out_dir = _staging_dir() if name is None else (Path(TRAINING["face_dir"]) / _safe_name(name))
+    if name is None and out_dir.exists():
+        shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     picam2 = Picamera2()
@@ -81,25 +100,38 @@ def capture_faces(
     picam2.start()
 
     captured = 0
-    attempts = 0
-    max_attempts = max(count * 4, count + 60)
     last_save = 0.0
     last_preview = 0.0
+    last_report = 0.0
+    last_reported_count = -1
+    deadline = time.monotonic() + max_duration
 
     try:
-        while captured < count and attempts < max_attempts:
+        while captured < count and time.monotonic() < deadline:
+            if cancel_check is not None and cancel_check():
+                break
+
             now = time.monotonic()
             frame = picam2.capture_array()
             box = None
 
             if now - last_save >= interval:
-                attempts += 1
                 box = largest_face(frame)
                 if box is not None:
-                    fname = out_dir / ("%s_%d.jpg" % (name, int(time.time() * 1000)))
+                    fname = out_dir / ("face_%d.jpg" % int(time.time() * 1000))
                     cv2.imwrite(str(fname), frame)
                     captured += 1
                     last_save = now
+
+                    if progress_cb is not None and (
+                        captured - last_reported_count >= 2 or (now - last_report >= 0.6)
+                    ):
+                        last_report = now
+                        last_reported_count = captured
+                        try:
+                            progress_cb(captured)
+                        except Exception:
+                            pass
 
             if preview_cb is not None and (now - last_preview >= preview_interval):
                 last_preview = now
@@ -127,17 +159,50 @@ def capture_faces(
     finally:
         picam2.stop()
         picam2.close()
+
+    if progress_cb is not None and captured != last_reported_count:
+        try:
+            progress_cb(captured)
+        except Exception:
+            pass
     return captured
+
+
+def finalize_enrollment(name="owner"):
+    """Move staged captures under `training/face/<name>/` and train LBPH."""
+    from train_on_device import train
+
+    staging = _staging_dir()
+    staged_files = sorted(staging.glob("*.jpg")) if staging.is_dir() else []
+    if len(staged_files) < 10:
+        return (
+            False,
+            "Only %d staged face(s) available — capture again in good light." % len(staged_files),
+            len(staged_files),
+        )
+
+    safe = _safe_name(name)
+    dest_dir = Path(TRAINING["face_dir"]) / safe
+    if dest_dir.exists():
+        shutil.rmtree(dest_dir, ignore_errors=True)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for src in staged_files:
+        shutil.move(str(src), str(dest_dir / src.name))
+    shutil.rmtree(staging, ignore_errors=True)
+
+    return train()
 
 
 def run_enrollment(
     name="owner",
-    count=100,
-    interval=0.35,
+    count=DEFAULT_CAPTURE_COUNT,
+    interval=0.25,
     preview_cb=None,
+    progress_cb=None,
+    cancel_check=None,
     raw_preview=False,
 ):
-    """Capture faces + train on-device. Returns (ok, message, image_count)."""
+    """Capture faces + train on-device immediately (legacy one-step helper)."""
     from train_on_device import train
 
     captured = capture_faces(
@@ -145,6 +210,8 @@ def run_enrollment(
         count=count,
         interval=interval,
         preview_cb=preview_cb,
+        progress_cb=progress_cb,
+        cancel_check=cancel_check,
         raw_preview=raw_preview,
     )
     if captured < 10:

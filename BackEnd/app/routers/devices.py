@@ -37,6 +37,7 @@ def register_device(
         created_at=device.created_at,
         face_status=device.face_status,
         face_image_count=device.face_image_count,
+        face_label=device.face_label,
         face_updated_at=device.face_updated_at,
     )
 
@@ -60,6 +61,7 @@ def list_devices(
             created_at=d.created_at,
             face_status=d.face_status,
             face_image_count=d.face_image_count,
+            face_label=d.face_label,
             face_updated_at=d.face_updated_at,
         )
         for d in rows

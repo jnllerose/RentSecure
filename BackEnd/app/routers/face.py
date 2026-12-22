@@ -20,6 +20,7 @@ from .. import auth, storage
 from ..database import get_db
 from ..models import Device
 from ..schemas import (
+    FaceConfirmIn,
     FaceImageUploadIn,
     FaceImageUploadOut,
     FaceModelOut,
@@ -176,12 +177,14 @@ def report_face_status(
             status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
         )
     row.face_status = payload.status
-    row.face_image_count = payload.image_count
+    if payload.image_count is not None:
+        row.face_image_count = payload.image_count
     row.face_updated_at = datetime.now(timezone.utc).isoformat()
     db.commit()
     return FaceStatusOut(
         status=row.face_status,
         image_count=row.face_image_count,
+        label=row.face_label,
         updated_at=row.face_updated_at,
     )
 
@@ -198,6 +201,7 @@ def get_face_status(
     return FaceStatusOut(
         status=row.face_status or "not_enrolled",
         image_count=row.face_image_count,
+        label=row.face_label,
         updated_at=row.face_updated_at,
     )
 
@@ -207,13 +211,14 @@ def start_face_enrollment(
     user: dict = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
-    """App requests the device to capture + train the owner's face."""
+    """App requests the device to open live preview for face enrollment."""
     device = (
         db.query(Device).filter(Device.owner_user_id == user["user_id"]).first()
     )
     if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
     device.face_status = "pending"
+    device.face_image_count = 0
     db.commit()
     return {"status": "pending", "device_id": device.device_id}
 
@@ -282,5 +287,41 @@ def start_face_collection(
     if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
     device.face_status = "capturing"
+    device.face_image_count = 0
     db.commit()
     return {"status": "capturing", "device_id": device.device_id}
+
+
+@router.post("/face-enrollment/confirm", status_code=status.HTTP_202_ACCEPTED)
+def confirm_face_enrollment(
+    payload: FaceConfirmIn,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """App supplies the person's name after capturing faces and triggers training."""
+    device = (
+        db.query(Device).filter(Device.owner_user_id == user["user_id"]).first()
+    )
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
+    device.face_label = payload.name
+    device.face_status = "training"
+    db.commit()
+    return {"status": "training", "device_id": device.device_id, "label": payload.name}
+
+
+@router.post("/face-enrollment/cancel", status_code=status.HTTP_200_OK)
+def cancel_face_enrollment(
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """App cancels an active preview/capture/naming flow."""
+    device = (
+        db.query(Device).filter(Device.owner_user_id == user["user_id"]).first()
+    )
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
+    device.face_status = "not_enrolled"
+    device.face_image_count = 0
+    db.commit()
+    return {"status": "not_enrolled", "device_id": device.device_id}

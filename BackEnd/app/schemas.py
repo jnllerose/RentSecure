@@ -5,7 +5,16 @@ from pydantic import BaseModel, Field, field_validator
 
 EventType = Literal["Intrusion", "Voice SOS", "Device Status"]
 SecurityMode = Literal["Home", "Away"]
-FaceStatus = Literal["not_enrolled", "pending", "capturing", "in_progress", "trained", "failed"]
+FaceStatus = Literal[
+    "not_enrolled",
+    "pending",
+    "capturing",
+    "in_progress",
+    "collected",
+    "training",
+    "trained",
+    "failed",
+]
 
 
 # ---------- Events ----------
@@ -196,6 +205,7 @@ class DeviceOut(BaseModel):
     created_at: str | None = None
     face_status: str | None = None
     face_image_count: int | None = None
+    face_label: str | None = None
     face_updated_at: str | None = None
 
 
@@ -228,7 +238,20 @@ class FaceStatusIn(BaseModel):
 class FaceStatusOut(BaseModel):
     status: str
     image_count: int | None = None
+    label: str | None = None
     updated_at: str | None = None
+
+
+class FaceConfirmIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
 
 
 class FacePreviewIn(BaseModel):

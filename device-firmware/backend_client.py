@@ -186,15 +186,21 @@ class BackendClient:
         s, body = self._post("/api/device/face-status", payload)
         return s == 200, body
 
-    def get_face_status(self):
-        """Return the device's current face_status (or None)."""
+    def get_face_enrollment(self):
+        """Return (status, label) for the device's face enrollment state."""
         s, body = self._get("/api/device/face-status")
         if s != 200:
-            return None
+            return None, None
         try:
-            return json.loads(body).get("status")
+            data = json.loads(body)
+            return data.get("status"), data.get("label")
         except Exception:
-            return None
+            return None, None
+
+    def get_face_status(self):
+        """Return the device's current face_status (or None)."""
+        status, _label = self.get_face_enrollment()
+        return status
 
     def upload_face_preview(self, frame_b64):
         """Send a base64 preview frame to the backend. Returns (ok, body)."""

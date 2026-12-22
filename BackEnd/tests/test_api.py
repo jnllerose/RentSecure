@@ -585,3 +585,45 @@ def test_local_media_upload_and_event_video_patch(client, device_headers, tmp_pa
     # Tampered signature is rejected
     bad_resp = client.get(path_and_query + "0")
     assert bad_resp.status_code == 403
+
+
+def test_face_enrollment_live_count_and_post_capture_naming(client, device_headers):
+    start = client.post("/api/face-enrollment")
+    assert start.status_code == 202
+    assert start.json()["status"] == "pending"
+
+    col = client.post("/api/face-enrollment/start")
+    assert col.status_code == 202
+    assert col.json()["status"] == "capturing"
+
+    # Pi reports incremental progress then collected
+    p1 = client.post(
+        "/api/device/face-status",
+        json={"status": "in_progress", "image_count": 12},
+        headers=device_headers,
+    )
+    assert p1.status_code == 200
+    assert p1.json()["image_count"] == 12
+
+    p2 = client.post(
+        "/api/device/face-status",
+        json={"status": "collected", "image_count": 50},
+        headers=device_headers,
+    )
+    assert p2.status_code == 200
+    assert p2.json()["status"] == "collected"
+
+    # User enters the person's name after capturing
+    conf = client.post("/api/face-enrollment/confirm", json={"name": "Edimar"})
+    assert conf.status_code == 202
+    assert conf.json()["status"] == "training"
+    assert conf.json()["label"] == "Edimar"
+
+    pi_status = client.get("/api/device/face-status", headers=device_headers).json()
+    assert pi_status["status"] == "training"
+    assert pi_status["label"] == "Edimar"
+
+    # Cancel resets state cleanly
+    cancel = client.post("/api/face-enrollment/cancel")
+    assert cancel.status_code == 200
+    assert cancel.json()["status"] == "not_enrolled"

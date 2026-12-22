@@ -71,8 +71,9 @@ class Device(Base):
     owner_user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     name = Column(String, nullable=False, default="")
     created_at = Column(String, default=_utc_now)
-    face_status = Column(String, nullable=True)  # not_enrolled / in_progress / trained / failed
+    face_status = Column(String, nullable=True)  # not_enrolled / pending / capturing / in_progress / collected / training / trained / failed
     face_image_count = Column(Integer, nullable=True)
+    face_label = Column(String, nullable=True)
     face_updated_at = Column(String, nullable=True)
 
 

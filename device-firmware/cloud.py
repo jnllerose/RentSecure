@@ -45,6 +45,7 @@ class CloudSync:
         self._firmware = None
         self._stop = threading.Event()
         self._preview_stop = threading.Event()
+        self._capture_cancel = threading.Event()
         self._door_lock = threading.Lock()
         self._pending_door = None
         self._door_signal = threading.Event()
@@ -215,12 +216,15 @@ class CloudSync:
 
     def _face_command_loop(self):
         preview_thread = None
+        capture_thread = None
+        train_thread = None
         while not self._stop.is_set():
             wait_sec = 2.0
             try:
-                status = self.client.get_face_status()
+                status, label = self.client.get_face_enrollment()
                 if status == "pending":
                     wait_sec = 0.4
+                    self._capture_cancel.set()
                     if preview_thread is None or not preview_thread.is_alive():
                         print("[cloud] face preview requested")
                         self._preview_stop.clear()
@@ -228,16 +232,36 @@ class CloudSync:
                             target=self._preview_loop, daemon=True
                         )
                         preview_thread.start()
+                elif status == "capturing":
+                    wait_sec = 0.6
+                    self._preview_stop.set()
+                    if preview_thread is not None and preview_thread.is_alive():
+                        preview_thread.join(timeout=2.0)
+                    if capture_thread is None or not capture_thread.is_alive():
+                        print("[cloud] face collection requested")
+                        self._capture_cancel.clear()
+                        self.client.report_face_status("in_progress", 0)
+                        capture_thread = threading.Thread(
+                            target=self._run_capture, daemon=True
+                        )
+                        capture_thread.start()
+                elif status == "in_progress":
+                    wait_sec = 0.6
+                elif status == "training":
+                    wait_sec = 0.6
+                    self._preview_stop.set()
+                    if train_thread is None or not train_thread.is_alive():
+                        print("[cloud] face training requested for:", label or "owner")
+                        train_thread = threading.Thread(
+                            target=self._run_training,
+                            args=(label or "owner",),
+                            daemon=True,
+                        )
+                        train_thread.start()
                 else:
                     self._preview_stop.set()
-                    if status == "capturing":
-                        if preview_thread is not None and preview_thread.is_alive():
-                            preview_thread.join(timeout=2.0)
-                        print("[cloud] face collection requested")
-                        self.client.report_face_status("in_progress")
-                        threading.Thread(
-                            target=self._run_enrollment, daemon=True
-                        ).start()
+                    if status in ("not_enrolled", "failed", "trained"):
+                        self._capture_cancel.set()
             except Exception as e:
                 print("[cloud] face command error:", e)
             self._stop.wait(wait_sec)
@@ -261,23 +285,45 @@ class CloudSync:
         except Exception as e:
             print("[cloud] preview error:", e)
 
-    def _run_enrollment(self):
-        from face_capture import run_enrollment
+    def _run_capture(self):
+        from face_capture import DEFAULT_CAPTURE_COUNT, capture_faces
 
         try:
-            ok, msg, count = run_enrollment(
-                count=100,
-                interval=0.35,
+            captured = capture_faces(
+                name=None,
+                count=DEFAULT_CAPTURE_COUNT,
+                interval=0.25,
+                max_duration=35.0,
                 preview_cb=lambda raw: self.client.upload_face_preview_bytes(raw),
+                progress_cb=lambda n: self.client.report_face_status("in_progress", n),
+                cancel_check=lambda: self._stop.is_set() or self._capture_cancel.is_set(),
                 raw_preview=True,
             )
+            if self._capture_cancel.is_set() or self._stop.is_set():
+                print("[cloud] face capture cancelled (%d captured)" % captured)
+                return
+            if captured < 10:
+                self.client.report_face_status("failed", captured)
+                print("[cloud] face capture failed: only %d captured" % captured)
+            else:
+                self.client.report_face_status("collected", captured)
+                print("[cloud] face capture complete (%d captured); awaiting name" % captured)
+        except Exception as e:
+            self.client.report_face_status("failed")
+            print("[cloud] face capture error:", e)
+
+    def _run_training(self, name="owner"):
+        from face_capture import finalize_enrollment
+
+        try:
+            ok, msg, count = finalize_enrollment(name=name)
             if ok and self._firmware is not None:
                 self._firmware.reload_face_model()
             self.client.report_face_status("trained" if ok else "failed", count)
-            print("[cloud] face enrollment:", msg)
+            print("[cloud] face training:", msg)
         except Exception as e:
             self.client.report_face_status("failed")
-            print("[cloud] face enrollment error:", e)
+            print("[cloud] face training error:", e)
 
     def _ota_loop(self):
         from ota import OtaUpdater, current_version

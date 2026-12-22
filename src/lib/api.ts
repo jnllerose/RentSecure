@@ -145,6 +145,7 @@ export type Device = {
   created_at: string | null;
   face_status: string | null;
   face_image_count: number | null;
+  face_label: string | null;
   face_updated_at: string | null;
 };
 
@@ -173,6 +174,18 @@ export const api = {
     }),
   startFaceCollection: () =>
     request<{ status: string; device_id: string }>('/api/face-enrollment/start', {
+      method: 'POST',
+    }),
+  confirmFaceEnrollment: (name: string) =>
+    request<{ status: string; device_id: string; label: string }>(
+      '/api/face-enrollment/confirm',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      }
+    ),
+  cancelFaceEnrollment: () =>
+    request<{ status: string; device_id: string }>('/api/face-enrollment/cancel', {
       method: 'POST',
     }),
   getFacePreview: (since?: string | null) =>

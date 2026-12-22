@@ -30,9 +30,13 @@ def upgrade() -> None:
         op.add_column("device_state", sa.Column("door_updated_at", sa.String(), nullable=True))
     if not _has_column("broadcasts_events", "video_url"):
         op.add_column("broadcasts_events", sa.Column("video_url", sa.String(), nullable=True))
+    if not _has_column("devices", "face_label"):
+        op.add_column("devices", sa.Column("face_label", sa.String(), nullable=True))
 
 
 def downgrade() -> None:
+    if _has_column("devices", "face_label"):
+        op.drop_column("devices", "face_label")
     if _has_column("broadcasts_events", "video_url"):
         op.drop_column("broadcasts_events", "video_url")
     if _has_column("device_state", "door_updated_at"):

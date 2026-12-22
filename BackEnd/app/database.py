@@ -44,6 +44,9 @@ def _migrate_missing_columns(engine) -> None:
         "broadcasts_events": [
             ("video_url", "VARCHAR"),
         ],
+        "devices": [
+            ("face_label", "VARCHAR"),
+        ],
     }
     with engine.begin() as conn:
         for table, cols in migrations.items():
