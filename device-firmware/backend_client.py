@@ -117,6 +117,16 @@ class BackendClient:
         s, body = self._post("/api/device/face-status", payload)
         return s == 200, body
 
+    def get_face_status(self):
+        """Return the device's current face_status (or None)."""
+        s, body = self._get("/api/device/face-status")
+        if s != 200:
+            return None
+        try:
+            return json.loads(body).get("status")
+        except Exception:
+            return None
+
     def upload_media(self, file_path, content_type="image/jpeg"):
         """Upload a snapshot/video to S3 via a presigned URL. Returns (ok, object_key)."""
         p = Path(file_path)

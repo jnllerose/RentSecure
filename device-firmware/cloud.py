@@ -113,7 +113,31 @@ class CloudSync:
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         threading.Thread(target=self._flush_loop, daemon=True).start()
         threading.Thread(target=self._ota_loop, daemon=True).start()
+        threading.Thread(target=self._face_command_loop, daemon=True).start()
         return self
+
+    def _face_command_loop(self):
+        while not self._stop.is_set():
+            try:
+                status = self.client.get_face_status()
+                if status == "pending":
+                    print("[cloud] face enrollment requested")
+                    self.client.report_face_status("in_progress")
+                    threading.Thread(target=self._run_enrollment, daemon=True).start()
+            except Exception as e:
+                print("[cloud] face command error:", e)
+            self._stop.wait(5.0)
+
+    def _run_enrollment(self):
+        from face_capture import run_enrollment
+
+        try:
+            ok, msg, count = run_enrollment()
+            self.client.report_face_status("trained" if ok else "failed", count)
+            print("[cloud] face enrollment:", msg)
+        except Exception as e:
+            self.client.report_face_status("failed")
+            print("[cloud] face enrollment error:", e)
 
     def _ota_loop(self):
         from ota import OtaUpdater, current_version

@@ -163,6 +163,10 @@ export const api = {
     }),
   deleteDevice: (id: string) =>
     request<void>(`/api/devices/${id}`, { method: 'DELETE' }),
+  startFaceEnrollment: () =>
+    request<{ status: string; device_id: string }>('/api/face-enrollment', {
+      method: 'POST',
+    }),
   getEvents: () => request<SecurityEvent[]>('/api/events'),
   createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>
     request<SecurityEvent>('/api/events', {

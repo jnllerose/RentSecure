@@ -178,3 +178,35 @@ def report_face_status(
         image_count=row.face_image_count,
         updated_at=row.face_updated_at,
     )
+
+
+@router.get("/device/face-status", response_model=FaceStatusOut)
+def get_face_status(
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    """The Pi polls this to see if the app requested face enrollment."""
+    row = db.get(Device, device["device_id"])
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+    return FaceStatusOut(
+        status=row.face_status or "not_enrolled",
+        image_count=row.face_image_count,
+        updated_at=row.face_updated_at,
+    )
+
+
+@router.post("/face-enrollment", status_code=status.HTTP_202_ACCEPTED)
+def start_face_enrollment(
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """App requests the device to capture + train the owner's face."""
+    device = (
+        db.query(Device).filter(Device.owner_user_id == user["user_id"]).first()
+    )
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
+    device.face_status = "pending"
+    db.commit()
+    return {"status": "pending", "device_id": device.device_id}

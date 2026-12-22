@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -17,16 +16,14 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 
 import { api, type Device } from '@/lib/api';
 
-const DEVICE_DASHBOARD_URL = (
-  process.env.EXPO_PUBLIC_DEVICE_URL ?? 'http://10.126.17.150:8080'
-).replace(/\/+$/, '');
-
 function faceStatusInfo(status: string | null): { label: string; color: string } {
   switch (status) {
     case 'trained':
       return { label: 'Face trained', color: '#287252' };
     case 'in_progress':
-      return { label: 'Training…', color: '#93681D' };
+      return { label: 'Capturing & training…', color: '#93681D' };
+    case 'pending':
+      return { label: 'Starting…', color: '#93681D' };
     case 'failed':
       return { label: 'Training failed', color: '#C24141' };
     default:
@@ -43,6 +40,7 @@ export default function DevicesScreen() {
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
+  const [enrolling, setEnrolling] = useState(false);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -148,13 +146,32 @@ export default function DevicesScreen() {
     }
   }
 
-  function openDashboard() {
-    Linking.openURL(DEVICE_DASHBOARD_URL).catch(() => {
+  async function startFaceEnrollment() {
+    if (enrolling) return;
+    setEnrolling(true);
+    try {
+      await api.startFaceEnrollment();
       Alert.alert(
-        'Dashboard unavailable',
-        `Open ${DEVICE_DASHBOARD_URL} in your phone browser.`
+        'Face setup started',
+        'Face the camera now — the device will capture (~30 s) and train.'
       );
-    });
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const list = await api.getDevices();
+        const d = list[0];
+        if (d && (d.face_status === 'trained' || d.face_status === 'failed')) {
+          break;
+        }
+      }
+      await loadDevices();
+    } catch (e) {
+      Alert.alert(
+        'Error',
+        e instanceof Error ? e.message : 'Could not start face enrollment.'
+      );
+    } finally {
+      setEnrolling(false);
+    }
   }
 
   return (
@@ -174,13 +191,19 @@ export default function DevicesScreen() {
         <View style={styles.faceNoteCard}>
           <Text style={styles.faceNoteTitle}>Register your face</Text>
           <Text style={styles.faceNoteText}>
-            {'1. Open the device dashboard (below).\n'}
-            {'2. Capture your face (tap Capture / Auto x10).\n'}
-            {'3. Tap "Train on-device" (~2 s, no laptop).\n'}
+            {'1. Tap "Register face" below.\n'}
+            {'2. Face the camera (device captures ~30 s).\n'}
+            {'3. It trains on-device (~2 s, no laptop).\n'}
             {'4. Confirm "Face trained" appears below.'}
           </Text>
-          <Pressable style={styles.dashboardButton} onPress={openDashboard}>
-            <Text style={styles.dashboardButtonText}>Open device dashboard</Text>
+          <Pressable
+            style={[styles.dashboardButton, enrolling && styles.disabled]}
+            onPress={startFaceEnrollment}
+            disabled={enrolling}
+          >
+            <Text style={styles.dashboardButtonText}>
+              {enrolling ? 'Capturing… face the camera' : 'Register face'}
+            </Text>
           </Pressable>
         </View>
 
