@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -41,6 +42,7 @@ export default function DevicesScreen() {
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [enrolling, setEnrolling] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -149,22 +151,27 @@ export default function DevicesScreen() {
   async function startFaceEnrollment() {
     if (enrolling) return;
     setEnrolling(true);
+    setPreview(null);
     try {
       await api.startFaceEnrollment();
       Alert.alert(
         'Face setup started',
-        'Face the camera now — the device will capture (~30 s) and train.'
+        'Face the camera and align yourself in the preview.'
       );
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
+      for (let i = 0; i < 120; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const p = await api.getFacePreview();
+        if (p.frame) setPreview(p.frame);
         const list = await api.getDevices();
         const d = list[0];
         if (d && (d.face_status === 'trained' || d.face_status === 'failed')) {
           break;
         }
       }
+      setPreview(null);
       await loadDevices();
     } catch (e) {
+      setPreview(null);
       Alert.alert(
         'Error',
         e instanceof Error ? e.message : 'Could not start face enrollment.'
@@ -192,10 +199,16 @@ export default function DevicesScreen() {
           <Text style={styles.faceNoteTitle}>Register your face</Text>
           <Text style={styles.faceNoteText}>
             {'1. Tap "Register face" below.\n'}
-            {'2. Face the camera (device captures ~30 s).\n'}
+            {'2. Face the camera and align in the preview (~100 s).\n'}
             {'3. It trains on-device (~2 s, no laptop).\n'}
             {'4. Confirm "Face trained" appears below.'}
           </Text>
+          {enrolling && preview != null && (
+            <Image
+              source={{ uri: `data:image/jpeg;base64,${preview}` }}
+              style={styles.preview}
+            />
+          )}
           <Pressable
             style={[styles.dashboardButton, enrolling && styles.disabled]}
             onPress={startFaceEnrollment}
@@ -407,6 +420,13 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  preview: {
+    width: '100%',
+    height: 240,
+    borderRadius: 12,
+    marginTop: 12,
+    backgroundColor: '#0F1420',
   },
   formCard: {
     backgroundColor: '#FFFFFF',

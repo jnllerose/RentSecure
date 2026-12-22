@@ -214,3 +214,7 @@ class FaceStatusOut(BaseModel):
     status: str
     image_count: int | None = None
     updated_at: str | None = None
+
+
+class FacePreviewIn(BaseModel):
+    frame: str = Field(min_length=1)  # base64-encoded downscaled JPEG

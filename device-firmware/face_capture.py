@@ -2,10 +2,12 @@
 """face_capture.py — capture + train the owner's face, triggered from the app.
 
 Runs inside the firmware process so it owns the camera (no conflict with the
-web dashboard). Captures a short burst of frames, keeps the ones with a face,
-then trains the LBPH model on-device.
+web dashboard). Captures a burst of frames, keeps the ones with a face, streams
+a downscaled preview to the backend so the app can show live alignment, then
+trains the LBPH model on-device.
 """
 
+import base64
 import time
 from pathlib import Path
 
@@ -14,7 +16,7 @@ import cv2
 from config import CAMERA, TRAINING
 
 
-def capture_faces(name="owner", count=15, interval=2.0):
+def capture_faces(name="owner", count=100, interval=1.0, preview_cb=None):
     """Capture up to `count` frames that contain a face. Returns captured count."""
     from picamera2 import Picamera2
 
@@ -36,6 +38,16 @@ def capture_faces(name="owner", count=15, interval=2.0):
                 fname = out_dir / ("%s_%d.jpg" % (name, int(time.time() * 1000)))
                 cv2.imwrite(str(fname), frame)
                 captured += 1
+
+            if preview_cb is not None:
+                try:
+                    small = cv2.resize(frame, (320, 240))
+                    ok, buf = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, 50])
+                    if ok:
+                        preview_cb(base64.b64encode(buf).decode())
+                except Exception:
+                    pass
+
             time.sleep(interval)
     finally:
         picam2.stop()
@@ -43,11 +55,11 @@ def capture_faces(name="owner", count=15, interval=2.0):
     return captured
 
 
-def run_enrollment(name="owner", count=15):
+def run_enrollment(name="owner", count=100, interval=1.0, preview_cb=None):
     """Capture faces + train on-device. Returns (ok, message, image_count)."""
     from train_on_device import train
 
-    captured = capture_faces(name, count)
-    if captured < 3:
+    captured = capture_faces(name, count, interval, preview_cb)
+    if captured < 10:
         return False, "Only %d face(s) captured — face the camera in good light." % captured, captured
     return train()

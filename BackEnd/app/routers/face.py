@@ -22,12 +22,16 @@ from ..schemas import (
     FaceImageUploadOut,
     FaceModelOut,
     FaceModelUploadIn,
+    FacePreviewIn,
     FaceStatusIn,
     FaceStatusOut,
 )
 from .device import require_device
 
 router = APIRouter(prefix="/api", tags=["face-enrollment"])
+
+# In-memory preview frames during face capture (transient, one per owner).
+_previews: dict[int, dict] = {}
 
 
 def _require_owner(device: dict) -> int:
@@ -210,3 +214,29 @@ def start_face_enrollment(
     device.face_status = "pending"
     db.commit()
     return {"status": "pending", "device_id": device.device_id}
+
+
+@router.post("/device/face-preview")
+def upload_face_preview(
+    payload: FacePreviewIn,
+    device: dict = Depends(require_device),
+):
+    """The Pi streams a downscaled frame during capture so the app can show it."""
+    owner = device.get("owner_user_id")
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Device not bound")
+    _previews[owner] = {
+        "frame": payload.frame,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    return {"ok": True}
+
+
+@router.get("/face-preview")
+def get_face_preview(user: dict = Depends(auth.get_current_user)):
+    """The app polls this for a live preview during face capture."""
+    p = _previews.get(user["user_id"])
+    return {
+        "frame": p["frame"] if p else None,
+        "updated_at": p["updated_at"] if p else None,
+    }

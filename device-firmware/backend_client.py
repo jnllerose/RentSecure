@@ -127,6 +127,11 @@ class BackendClient:
         except Exception:
             return None
 
+    def upload_face_preview(self, frame_b64):
+        """Send a downscaled preview frame to the backend. Returns (ok, body)."""
+        s, body = self._post("/api/device/face-preview", {"frame": frame_b64})
+        return s == 200, body
+
     def upload_media(self, file_path, content_type="image/jpeg"):
         """Upload a snapshot/video to S3 via a presigned URL. Returns (ok, object_key)."""
         p = Path(file_path)

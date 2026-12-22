@@ -167,6 +167,10 @@ export const api = {
     request<{ status: string; device_id: string }>('/api/face-enrollment', {
       method: 'POST',
     }),
+  getFacePreview: () =>
+    request<{ frame: string | null; updated_at: string | null }>(
+      '/api/face-preview'
+    ),
   getEvents: () => request<SecurityEvent[]>('/api/events'),
   createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>
     request<SecurityEvent>('/api/events', {

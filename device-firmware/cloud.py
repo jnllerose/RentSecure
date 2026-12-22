@@ -132,7 +132,11 @@ class CloudSync:
         from face_capture import run_enrollment
 
         try:
-            ok, msg, count = run_enrollment()
+            ok, msg, count = run_enrollment(
+                count=100,
+                interval=1.0,
+                preview_cb=lambda frame: self.client.upload_face_preview(frame),
+            )
             self.client.report_face_status("trained" if ok else "failed", count)
             print("[cloud] face enrollment:", msg)
         except Exception as e:
