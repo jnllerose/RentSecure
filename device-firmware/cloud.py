@@ -55,12 +55,20 @@ class CloudSync:
 
         def on_alarm(state):
             image_url, media_path = self._capture_evidence()
-            self.report(
-                "Intrusion",
-                "Unregistered person detected",
-                image_url=image_url,
-                media_path=media_path,
-            )
+            if state and state.get("type") == "voice_sos":
+                self.report(
+                    "Voice SOS",
+                    "Voice SOS triggered",
+                    image_url=image_url,
+                    media_path=media_path,
+                )
+            else:
+                self.report(
+                    "Intrusion",
+                    "Unregistered person detected",
+                    image_url=image_url,
+                    media_path=media_path,
+                )
             self._notify_sms()
 
         firmware._on_event = on_event

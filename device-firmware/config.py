@@ -108,7 +108,7 @@ VOICE = {
     "phrases": ["help", "help me", "emergency"],
     "whisper_model": "tiny.en",  # lightweight English Whisper model for Pi 4B 2GB
     "whisper_chunk_sec": 3.0,    # seconds per audio chunk
-    "whisper_rms_gate": 180,     # skip silent chunks to save CPU on Pi 4B
+    "whisper_rms_gate": 1500,    # require a clear, loud "help" (reduces false SOS)
     "sample_rate": 16000,
     "cooldown_sec": 5.0,       # minimum seconds between triggers
     "buzzer_alert_sec": 1.5,   # seconds to sound buzzer on wake-word trigger

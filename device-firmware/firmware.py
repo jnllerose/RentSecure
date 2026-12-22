@@ -292,13 +292,13 @@ class Firmware:
             return False, None
 
     # ------------------------------------------------------------------ alarm
-    def _trigger_alarm(self, frame=None) -> None:
+    def _trigger_alarm(self, frame=None, source="intrusion") -> None:
         if self.state != State.ALARM:
             self.state = State.ALARM
-            self._log("INTRUSION CONFIRMED")
+            self._log("ALARM CONFIRMED (%s)" % source)
             threading.Thread(target=self._run_alarm, daemon=True).start()
             if self._on_alarm:
-                self._on_alarm({"frame": frame, "type": "intrusion"})
+                self._on_alarm({"frame": frame, "type": source})
 
     def _run_alarm(self) -> None:
         deadline = time.monotonic() + self.alarm_duration
@@ -324,7 +324,7 @@ class Firmware:
         def on_sos(phrase):
             self._emit_event("voice_sos", phrase)
             self._log("VOICE SOS: '%s'" % phrase)
-            self._trigger_alarm()
+            self._trigger_alarm(source="voice_sos")
         try:
             self.voice.run(on_trigger=on_sos)
         except Exception as e:

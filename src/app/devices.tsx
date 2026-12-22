@@ -157,23 +157,23 @@ export default function DevicesScreen() {
           Bind your Raspberry Pi security device to this account.
         </Text>
 
-        <View style={styles.infoCard}>
-          <Text style={styles.infoTitle}>How to pair your device</Text>
-          <Text style={styles.infoText}>
-            During Wi-Fi setup, the Pi shows a pairing QR code. Tap "Scan QR"
-            below and point your camera at it. You can also enter the device ID
-            and secret manually (run python3 device_identity.py on the Pi).
-          </Text>
-        </View>
-
         <View style={styles.faceNoteCard}>
-          <Text style={styles.faceNoteTitle}>Enroll your face</Text>
+          <Text style={styles.faceNoteTitle}>Register your face</Text>
           <Text style={styles.faceNoteText}>
             {'1. On the Pi: capture face images.\n'}
             {'   python3 capture_training.py --name owner\n'}
             {'2. Train on-device (~2 s, offline).\n'}
             {'   python3 train_on_device.py\n'}
             {'3. Confirm "Face trained" appears on your device below.'}
+          </Text>
+        </View>
+
+        <View style={styles.infoCard}>
+          <Text style={styles.infoTitle}>How to pair your device</Text>
+          <Text style={styles.infoText}>
+            During Wi-Fi setup, the Pi shows a pairing QR code. Tap "Scan QR"
+            below and point your camera at it. You can also enter the device ID
+            and secret manually (run python3 device_identity.py on the Pi).
           </Text>
         </View>
 

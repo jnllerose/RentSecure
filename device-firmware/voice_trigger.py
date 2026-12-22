@@ -200,7 +200,6 @@ class WhisperTrigger:
                 best_of=1,
                 vad_filter=False,
                 without_timestamps=True,
-                initial_prompt="help, help me, emergency",
             )
             text = " ".join(s.text for s in segments).strip().lower()
         else:
