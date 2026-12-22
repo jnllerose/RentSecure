@@ -17,6 +17,10 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 
 import { api, type Device } from '@/lib/api';
 
+const DEVICE_DASHBOARD_URL = (
+  process.env.EXPO_PUBLIC_DEVICE_URL ?? 'http://10.126.17.150:8080'
+).replace(/\/+$/, '');
+
 function faceStatusInfo(status: string | null): { label: string; color: string } {
   switch (status) {
     case 'trained':
@@ -145,10 +149,10 @@ export default function DevicesScreen() {
   }
 
   function openDashboard() {
-    Linking.openURL('http://adminpi.local:8080').catch(() => {
+    Linking.openURL(DEVICE_DASHBOARD_URL).catch(() => {
       Alert.alert(
         'Dashboard unavailable',
-        'Open http://adminpi.local:8080 in your phone browser.'
+        `Open ${DEVICE_DASHBOARD_URL} in your phone browser.`
       );
     });
   }
