@@ -1,12 +1,46 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
 from ..models import Device
-from ..schemas import DeviceOut, DeviceRegister
+from ..schemas import DeviceOut, DeviceRegister, FaceProfile
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
+
+
+def parse_face_profiles(device: Device) -> list[FaceProfile]:
+    if device.face_profiles:
+        try:
+            raw = json.loads(device.face_profiles)
+            if isinstance(raw, list):
+                return [FaceProfile(**item) for item in raw]
+        except Exception:
+            pass
+    if device.face_status == "trained" and device.face_label:
+        return [
+            FaceProfile(
+                name=device.face_label,
+                image_count=device.face_image_count or 0,
+            )
+        ]
+    return []
+
+
+def _to_out(device: Device) -> DeviceOut:
+    return DeviceOut(
+        device_id=device.device_id,
+        name=device.name,
+        owner_user_id=device.owner_user_id,
+        created_at=device.created_at,
+        face_status=device.face_status,
+        face_image_count=device.face_image_count,
+        face_label=device.face_label,
+        face_updated_at=device.face_updated_at,
+        registered_faces=parse_face_profiles(device),
+    )
 
 
 @router.post("", response_model=DeviceOut, status_code=status.HTTP_201_CREATED)
@@ -30,16 +64,7 @@ def register_device(
     db.add(device)
     db.commit()
     db.refresh(device)
-    return DeviceOut(
-        device_id=device.device_id,
-        name=device.name,
-        owner_user_id=device.owner_user_id,
-        created_at=device.created_at,
-        face_status=device.face_status,
-        face_image_count=device.face_image_count,
-        face_label=device.face_label,
-        face_updated_at=device.face_updated_at,
-    )
+    return _to_out(device)
 
 
 @router.get("", response_model=list[DeviceOut])
@@ -53,19 +78,7 @@ def list_devices(
         .order_by(Device.created_at.asc())
         .all()
     )
-    return [
-        DeviceOut(
-            device_id=d.device_id,
-            name=d.name,
-            owner_user_id=d.owner_user_id,
-            created_at=d.created_at,
-            face_status=d.face_status,
-            face_image_count=d.face_image_count,
-            face_label=d.face_label,
-            face_updated_at=d.face_updated_at,
-        )
-        for d in rows
-    ]
+    return [_to_out(d) for d in rows]
 
 
 @router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)

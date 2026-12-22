@@ -30,6 +30,7 @@ from ..schemas import (
     FaceStatusOut,
 )
 from .device import require_device
+from .devices import parse_face_profiles
 
 router = APIRouter(prefix="/api", tags=["face-enrollment"])
 
@@ -179,12 +180,17 @@ def report_face_status(
     row.face_status = payload.status
     if payload.image_count is not None:
         row.face_image_count = payload.image_count
+    if payload.faces is not None:
+        row.face_profiles = json.dumps([f.model_dump() for f in payload.faces])
+    if payload.cleared_delete:
+        row.face_delete_target = None
     row.face_updated_at = datetime.now(timezone.utc).isoformat()
     db.commit()
     return FaceStatusOut(
         status=row.face_status,
         image_count=row.face_image_count,
         label=row.face_label,
+        delete_face=row.face_delete_target,
         updated_at=row.face_updated_at,
     )
 
@@ -202,6 +208,7 @@ def get_face_status(
         status=row.face_status or "not_enrolled",
         image_count=row.face_image_count,
         label=row.face_label,
+        delete_face=row.face_delete_target,
         updated_at=row.face_updated_at,
     )
 
@@ -325,3 +332,31 @@ def cancel_face_enrollment(
     device.face_image_count = 0
     db.commit()
     return {"status": "not_enrolled", "device_id": device.device_id}
+
+
+@router.delete("/face-enrollment/faces/{face_name}")
+def delete_registered_face(
+    face_name: str,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remove a registered face by name and queue deletion/retrain on the Pi."""
+    device = (
+        db.query(Device).filter(Device.owner_user_id == user["user_id"]).first()
+    )
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No device registered")
+    current = parse_face_profiles(device)
+    remaining = [f for f in current if f.name != face_name]
+    if len(remaining) == len(current):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Face not found")
+    device.face_profiles = json.dumps([f.model_dump() for f in remaining])
+    device.face_delete_target = face_name
+    device.face_image_count = sum(f.image_count for f in remaining)
+    if not remaining:
+        device.face_status = "not_enrolled"
+        device.face_label = None
+    elif device.face_label == face_name:
+        device.face_label = remaining[0].name
+    db.commit()
+    return {"registered_faces": [f.model_dump() for f in remaining]}

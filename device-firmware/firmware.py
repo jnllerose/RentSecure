@@ -113,7 +113,7 @@ class Firmware:
         self.reload_face_model()
 
     def reload_face_model(self) -> bool:
-        """Load (or reload) the trained owner LBPH face model from disk."""
+        """Load (or reload/clear) the trained owner LBPH face model from disk."""
         try:
             from pathlib import Path
 
@@ -125,6 +125,8 @@ class Firmware:
                     self.face = rec
                 print("[firmware] face recognizer loaded")
                 return True
+            with self._face_lock:
+                self.face = None
         except Exception as e:
             print("[firmware] face recognizer init failed:", e)
         return False
@@ -198,6 +200,9 @@ class Firmware:
             self._set_led("yellow", False)
             self._set_led("green", True)  # Away = steady green
             self._log("armed (AWAY)")
+            if self._door_open():
+                self._log("door is OPEN at arming -> starting entry delay")
+                self._on_door_open()
 
     # -------------------------------------------------------------- main loop
     def run(self) -> None:
@@ -207,12 +212,18 @@ class Firmware:
         self._set_led("yellow", True)  # Home on boot
         self._log("running (HOME)")
         last_door = self._door_open()
+        pending_door = last_door
+        pending_since = time.monotonic()
         if self._on_door_change:
             self._on_door_change(last_door)
 
         while not self._stop.is_set():
             door = self._door_open()
-            if door != last_door:
+            now = time.monotonic()
+            if door != pending_door:
+                pending_door = door
+                pending_since = now
+            elif door != last_door and (now - pending_since) >= 0.25:
                 last_door = door
                 self._log("door %s" % ("OPEN" if door else "CLOSED"))
                 if self._on_door_change:
@@ -292,6 +303,7 @@ class Firmware:
                 last = now
                 pixels = read_pixels(self.thermal_bus, self.thermal_addr)
                 ambient = float(np.median(pixels))
+                max_t = float(max(pixels))
                 hot = sum(
                     1
                     for t in pixels
@@ -299,11 +311,21 @@ class Firmware:
                 )
                 if hot >= THERMAL["hot_min_pixels"]:
                     streak += 1
+                    self._log(
+                        "thermal: ambient=%.1fC max=%.1fC hot=%d/%d streak=%d/2"
+                        % (ambient, max_t, hot, THERMAL["hot_min_pixels"], streak)
+                    )
                     if streak >= 2:
                         return True
                 else:
+                    if streak > 0 or hot > 0:
+                        self._log(
+                            "thermal: ambient=%.1fC max=%.1fC hot=%d/%d (clear)"
+                            % (ambient, max_t, hot, THERMAL["hot_min_pixels"])
+                        )
                     streak = 0
             time.sleep(0.05)
+        self._log("thermal: timeout (no sustained heat)")
         return False
 
     def _camera_check(self, max_frames: int = 15, max_duration: float = 4.5):
@@ -362,12 +384,16 @@ class Firmware:
                         if best_frame is None:
                             best_frame = bgr
 
-                    # Check face whenever a person is detected (or on every frame if face model exists)
+                    # Check face whenever a person is detected
                     if has_person and face_rec is not None:
                         is_owner, name, dist, saw_face = self._check_face(bgr, face_rec)
                         if saw_face:
                             face_frames += 1
                             best_face_frame = bgr
+                            self._log(
+                                "verify frame %d: person=YES face=%s dist=%.1f match=%s"
+                                % (frames_checked, name, dist, is_owner)
+                            )
                             if is_owner:
                                 owner_hits += 1
                                 if dist < best_owner_dist:
@@ -380,6 +406,14 @@ class Firmware:
                                     return True, True, best_owner_name, best_face_frame, summary
                             else:
                                 unknown_hits += 1
+                        else:
+                            self._log(
+                                "verify frame %d: person=YES face=NONE" % frames_checked
+                            )
+                    elif has_person:
+                        self._log(
+                            "verify frame %d: person=YES (no face model loaded)" % frames_checked
+                        )
 
                     # Pace ~3.5-4 FPS so person has time to turn toward camera
                     elapsed = time.monotonic() - t0

@@ -627,3 +627,45 @@ def test_face_enrollment_live_count_and_post_capture_naming(client, device_heade
     cancel = client.post("/api/face-enrollment/cancel")
     assert cancel.status_code == 200
     assert cancel.json()["status"] == "not_enrolled"
+
+
+def test_registered_faces_list_and_delete(client, device_headers):
+    r = client.post(
+        "/api/device/face-status",
+        json={
+            "status": "trained",
+            "image_count": 80,
+            "faces": [
+                {"name": "Edimar", "image_count": 50},
+                {"name": "owner", "image_count": 30},
+            ],
+        },
+        headers=device_headers,
+    )
+    assert r.status_code == 200
+
+    devs = client.get("/api/devices").json()
+    assert devs[0]["registered_faces"] == [
+        {"name": "Edimar", "image_count": 50},
+        {"name": "owner", "image_count": 30},
+    ]
+
+    deleted = client.delete("/api/face-enrollment/faces/owner")
+    assert deleted.status_code == 200
+    assert deleted.json()["registered_faces"] == [{"name": "Edimar", "image_count": 50}]
+
+    pi_status = client.get("/api/device/face-status", headers=device_headers).json()
+    assert pi_status["delete_face"] == "owner"
+
+    ack = client.post(
+        "/api/device/face-status",
+        json={
+            "status": "trained",
+            "image_count": 50,
+            "faces": [{"name": "Edimar", "image_count": 50}],
+            "cleared_delete": True,
+        },
+        headers=device_headers,
+    )
+    assert ack.status_code == 200
+    assert ack.json()["delete_face"] is None

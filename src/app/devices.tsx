@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 
-import { api, type Device } from '@/lib/api';
+import { api, type Device, type FaceProfile } from '@/lib/api';
 
 const GUIDANCE = ['Look straight', 'Turn left', 'Turn right', 'Look up', 'Look down'];
 const TARGET_FACE_COUNT = 50;
@@ -244,6 +244,33 @@ export default function DevicesScreen() {
     await loadDevices();
   }
 
+  function removeRegisteredFace(face: FaceProfile) {
+    Alert.alert(
+      'Remove Face',
+      `Remove ${face.name} from registered faces? The Pi will retrain without this person.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.deleteRegisteredFace(face.name);
+              await loadDevices();
+            } catch (e) {
+              Alert.alert(
+                'Error',
+                e instanceof Error ? e.message : 'Could not remove face.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  const registeredFaces = devices.flatMap((d) => d.registered_faces ?? []);
+
   useEffect(() => {
     if (phase !== 'preview' && phase !== 'collecting') return;
     let active = true;
@@ -421,6 +448,40 @@ export default function DevicesScreen() {
             </Pressable>
           )}
         </View>
+
+        <Text style={styles.sectionTitle}>Registered faces</Text>
+
+        {loading ? (
+          <ActivityIndicator color="#287252" style={{ marginBottom: 20 }} />
+        ) : registeredFaces.length === 0 ? (
+          <View style={[styles.emptyCard, { marginBottom: 24 }]}>
+            <Text style={styles.emptyTitle}>No faces registered yet</Text>
+            <Text style={styles.emptyText}>
+              Use &ldquo;Register face&rdquo; above to enroll an authorized person.
+            </Text>
+          </View>
+        ) : (
+          <View style={{ marginBottom: 24 }}>
+            {registeredFaces.map((face) => (
+              <View key={face.name} style={styles.deviceCard}>
+                <View style={styles.faceAvatar}>
+                  <Text style={styles.faceAvatarText}>
+                    {face.name.charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.deviceInfo}>
+                  <Text style={styles.deviceName}>{face.name}</Text>
+                  <Text style={styles.deviceId}>
+                    {face.image_count} face image{face.image_count === 1 ? '' : 's'}
+                  </Text>
+                </View>
+                <Pressable onPress={() => removeRegisteredFace(face)}>
+                  <Text style={styles.removeText}>Remove</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
 
         <View style={styles.infoCard}>
           <Text style={styles.infoTitle}>How to pair your device</Text>
@@ -673,6 +734,20 @@ const styles = StyleSheet.create({
     color: '#20392F',
     fontSize: 13,
     fontWeight: '700',
+  },
+  faceAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: '#DDEFE6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  faceAvatarText: {
+    color: '#245B45',
+    fontSize: 16,
+    fontWeight: '800',
   },
   formCard: {
     backgroundColor: '#FFFFFF',

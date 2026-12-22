@@ -197,7 +197,25 @@ class CloudSync:
         threading.Thread(target=self._flush_loop, daemon=True).start()
         threading.Thread(target=self._ota_loop, daemon=True).start()
         threading.Thread(target=self._face_command_loop, daemon=True).start()
+        threading.Thread(target=self._sync_existing_faces, daemon=True).start()
         return self
+
+    def _sync_existing_faces(self):
+        """Report already-trained faces on disk so the app can list them."""
+        from pathlib import Path
+        from config import MODELS
+        from face_capture import list_registered_faces
+
+        try:
+            status, _label, delete_face = self.client.get_face_enrollment()
+            if delete_face or status in ("pending", "capturing", "in_progress", "training"):
+                return
+            faces = list_registered_faces()
+            if faces and Path(MODELS["face_recognizer"]).exists():
+                total = sum(f["image_count"] for f in faces)
+                self.client.report_face_status("trained", total, faces=faces)
+        except Exception as e:
+            print("[cloud] face sync error:", e)
 
     def _door_loop(self):
         while not self._stop.is_set():
@@ -221,7 +239,13 @@ class CloudSync:
         while not self._stop.is_set():
             wait_sec = 2.0
             try:
-                status, label = self.client.get_face_enrollment()
+                status, label, delete_face = self.client.get_face_enrollment()
+                if delete_face and (train_thread is None or not train_thread.is_alive()):
+                    print("[cloud] deleting registered face:", delete_face)
+                    self._run_delete_face(delete_face)
+                    wait_sec = 0.5
+                    self._stop.wait(wait_sec)
+                    continue
                 if status == "pending":
                     wait_sec = 0.4
                     self._capture_cancel.set()
@@ -313,17 +337,37 @@ class CloudSync:
             print("[cloud] face capture error:", e)
 
     def _run_training(self, name="owner"):
-        from face_capture import finalize_enrollment
+        from face_capture import finalize_enrollment, list_registered_faces
 
         try:
             ok, msg, count = finalize_enrollment(name=name)
             if ok and self._firmware is not None:
                 self._firmware.reload_face_model()
-            self.client.report_face_status("trained" if ok else "failed", count)
+            faces = list_registered_faces() if ok else None
+            self.client.report_face_status(
+                "trained" if ok else "failed", count, faces=faces
+            )
             print("[cloud] face training:", msg)
         except Exception as e:
             self.client.report_face_status("failed")
             print("[cloud] face training error:", e)
+
+    def _run_delete_face(self, name):
+        from face_capture import delete_registered_face
+
+        try:
+            has_model, faces, count = delete_registered_face(name)
+            if self._firmware is not None:
+                self._firmware.reload_face_model()
+            self.client.report_face_status(
+                "trained" if has_model else "not_enrolled",
+                count,
+                faces=faces,
+                cleared_delete=True,
+            )
+            print("[cloud] deleted face %s (%d remaining)" % (name, len(faces)))
+        except Exception as e:
+            print("[cloud] delete face error:", e)
 
     def _ota_loop(self):
         from ota import OtaUpdater, current_version

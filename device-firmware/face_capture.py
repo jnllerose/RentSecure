@@ -168,6 +168,52 @@ def capture_faces(
     return captured
 
 
+def list_registered_faces():
+    """Return sorted [{'name': str, 'image_count': int}, ...] from training/face/."""
+    face_dir = Path(TRAINING["face_dir"])
+    if not face_dir.is_dir():
+        return []
+    exts = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+    profiles = []
+    for person_dir in sorted(p for p in face_dir.iterdir() if p.is_dir() and not p.name.startswith("_")):
+        count = sum(1 for img in person_dir.rglob("*") if img.suffix.lower() in exts)
+        if count > 0:
+            profiles.append({"name": person_dir.name, "image_count": count})
+    return profiles
+
+
+def delete_registered_face(name: str):
+    """Remove a registered face folder and retrain (or clear) the LBPH model.
+
+    Returns (has_model, faces_list, total_count).
+    """
+    from config import MODELS
+    from train_on_device import train
+
+    face_dir = Path(TRAINING["face_dir"]).resolve()
+    target = (face_dir / name).resolve()
+    if face_dir in target.parents and target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
+    else:
+        safe_target = (face_dir / _safe_name(name)).resolve()
+        if face_dir in safe_target.parents and safe_target.is_dir():
+            shutil.rmtree(safe_target, ignore_errors=True)
+
+    faces = list_registered_faces()
+    model_path = Path(MODELS["face_recognizer"])
+    labels_path = Path(MODELS["face_labels"])
+    if not faces:
+        for p in (model_path, labels_path):
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+        return False, [], 0
+
+    ok, _msg, count = train()
+    return ok, faces, count
+
+
 def finalize_enrollment(name="owner"):
     """Move staged captures under `training/face/<name>/` and train LBPH."""
     from train_on_device import train

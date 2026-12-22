@@ -178,28 +178,32 @@ class BackendClient:
         except (OSError, KeyError, ValueError) as e:
             return False, str(e)
 
-    def report_face_status(self, status, image_count=None):
+    def report_face_status(self, status, image_count=None, faces=None, cleared_delete=False):
         """Report on-device face-model training status. Returns (ok, body)."""
         payload = {"status": status}
         if image_count is not None:
             payload["image_count"] = image_count
+        if faces is not None:
+            payload["faces"] = faces
+        if cleared_delete:
+            payload["cleared_delete"] = True
         s, body = self._post("/api/device/face-status", payload)
         return s == 200, body
 
     def get_face_enrollment(self):
-        """Return (status, label) for the device's face enrollment state."""
+        """Return (status, label, delete_face) for the device's face enrollment state."""
         s, body = self._get("/api/device/face-status")
         if s != 200:
-            return None, None
+            return None, None, None
         try:
             data = json.loads(body)
-            return data.get("status"), data.get("label")
+            return data.get("status"), data.get("label"), data.get("delete_face")
         except Exception:
-            return None, None
+            return None, None, None
 
     def get_face_status(self):
         """Return the device's current face_status (or None)."""
-        status, _label = self.get_face_enrollment()
+        status, _label, _delete = self.get_face_enrollment()
         return status
 
     def upload_face_preview(self, frame_b64):

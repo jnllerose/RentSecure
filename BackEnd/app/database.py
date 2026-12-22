@@ -46,6 +46,8 @@ def _migrate_missing_columns(engine) -> None:
         ],
         "devices": [
             ("face_label", "VARCHAR"),
+            ("face_profiles", "TEXT"),
+            ("face_delete_target", "VARCHAR"),
         ],
     }
     with engine.begin() as conn:

@@ -198,6 +198,11 @@ class DeviceRegister(BaseModel):
     name: str = Field(default="", max_length=100)
 
 
+class FaceProfile(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    image_count: int = Field(default=0, ge=0)
+
+
 class DeviceOut(BaseModel):
     device_id: str
     name: str
@@ -207,6 +212,7 @@ class DeviceOut(BaseModel):
     face_image_count: int | None = None
     face_label: str | None = None
     face_updated_at: str | None = None
+    registered_faces: list[FaceProfile] = []
 
 
 # ---------- Face enrollment ----------
@@ -233,12 +239,15 @@ class FaceModelOut(BaseModel):
 class FaceStatusIn(BaseModel):
     status: FaceStatus
     image_count: int | None = Field(default=None, ge=0)
+    faces: list[FaceProfile] | None = None
+    cleared_delete: bool = False
 
 
 class FaceStatusOut(BaseModel):
     status: str
     image_count: int | None = None
     label: str | None = None
+    delete_face: str | None = None
     updated_at: str | None = None
 
 

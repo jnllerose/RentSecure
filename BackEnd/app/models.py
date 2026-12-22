@@ -74,6 +74,8 @@ class Device(Base):
     face_status = Column(String, nullable=True)  # not_enrolled / pending / capturing / in_progress / collected / training / trained / failed
     face_image_count = Column(Integer, nullable=True)
     face_label = Column(String, nullable=True)
+    face_profiles = Column(Text, nullable=True)  # JSON list of {"name": str, "image_count": int}
+    face_delete_target = Column(String, nullable=True)
     face_updated_at = Column(String, nullable=True)
 
 

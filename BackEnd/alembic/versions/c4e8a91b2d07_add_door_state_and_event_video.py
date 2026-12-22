@@ -32,9 +32,17 @@ def upgrade() -> None:
         op.add_column("broadcasts_events", sa.Column("video_url", sa.String(), nullable=True))
     if not _has_column("devices", "face_label"):
         op.add_column("devices", sa.Column("face_label", sa.String(), nullable=True))
+    if not _has_column("devices", "face_profiles"):
+        op.add_column("devices", sa.Column("face_profiles", sa.Text(), nullable=True))
+    if not _has_column("devices", "face_delete_target"):
+        op.add_column("devices", sa.Column("face_delete_target", sa.String(), nullable=True))
 
 
 def downgrade() -> None:
+    if _has_column("devices", "face_delete_target"):
+        op.drop_column("devices", "face_delete_target")
+    if _has_column("devices", "face_profiles"):
+        op.drop_column("devices", "face_profiles")
     if _has_column("devices", "face_label"):
         op.drop_column("devices", "face_label")
     if _has_column("broadcasts_events", "video_url"):

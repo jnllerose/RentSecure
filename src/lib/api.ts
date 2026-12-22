@@ -138,6 +138,11 @@ export type TokenPair = {
   token_type: string;
 };
 
+export type FaceProfile = {
+  name: string;
+  image_count: number;
+};
+
 export type Device = {
   device_id: string;
   name: string;
@@ -147,6 +152,7 @@ export type Device = {
   face_image_count: number | null;
   face_label: string | null;
   face_updated_at: string | null;
+  registered_faces: FaceProfile[];
 };
 
 export const api = {
@@ -188,6 +194,11 @@ export const api = {
     request<{ status: string; device_id: string }>('/api/face-enrollment/cancel', {
       method: 'POST',
     }),
+  deleteRegisteredFace: (name: string) =>
+    request<{ registered_faces: FaceProfile[] }>(
+      `/api/face-enrollment/faces/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    ),
   getFacePreview: (since?: string | null) =>
     request<{ frame: string | null; updated_at: string | null; unchanged?: boolean }>(
       since ? `/api/face-preview?since=${encodeURIComponent(since)}` : '/api/face-preview',
