@@ -121,7 +121,9 @@ export default function HomeScreen() {
           <Text style={styles.modeIcon}>⌂</Text>
           <Text style={styles.modeTitle}>Home Mode</Text>
           <Text style={styles.modeDescription}>
-            {selectedMode === 'Home' ? 'Selected' : 'At your room'}
+            {selectedMode === 'Home'
+              ? 'Selected'
+              : 'Disarmed — you are home; visitors are ignored.'}
           </Text>
         </Pressable>
 
@@ -142,7 +144,7 @@ export default function HomeScreen() {
           <Text style={styles.modeDescription}>
             {selectedMode === 'Away'
               ? 'Selected'
-              : 'Leaving your room'}
+              : 'Armed — leaving; door opens trigger verification.'}
           </Text>
         </Pressable>
       </View>

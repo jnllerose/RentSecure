@@ -46,7 +46,6 @@ export default function EventsScreen() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [filter, setFilter] = useState<FilterType>('All');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
 
   const loadEvents = useCallback(async () => {
     try {
@@ -67,59 +66,6 @@ export default function EventsScreen() {
       loadEvents();
     }, [loadEvents])
   );
-
-  async function addTestEvent(type: EventType) {
-    if (saving) return;
-
-    setSaving(true);
-
-    try {
-      const examples: Record<
-        EventType,
-        { title: string; details: string }
-      > = {
-        Intrusion: {
-          title: 'Intrusion detected',
-          details:
-            'Test event: possible door or window activity.',
-        },
-        'Voice SOS': {
-          title: 'Voice SOS detected',
-          details:
-            'Test event: emergency voice command detected.',
-        },
-        'Device Status': {
-          title: 'Device connection changed',
-          details:
-            'Test event: device status recorded for demonstration.',
-        },
-      };
-
-      const example = examples[type];
-
-      await api.createEvent({
-        type,
-        title: example.title,
-        details: example.details,
-        image_url: null,
-      });
-
-      await loadEvents();
-
-      Alert.alert(
-        'Test event saved',
-        'The event was saved to the shared database.'
-      );
-    } catch (error) {
-      console.error('Failed to save event:', error);
-      Alert.alert(
-        'Error',
-        error instanceof Error ? error.message : 'Could not save the test event.'
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
 
   function clearHistory() {
     Alert.alert(
@@ -307,32 +253,6 @@ export default function EventsScreen() {
             </View>
           ))
         )}
-
-        <View style={styles.testSection}>
-          <Text style={styles.sectionTitle}>Test Event History</Text>
-          <Text style={styles.testDescription}>
-            Add sample events to check server saving and filtering.
-            These are test records, not real sensor detections.
-          </Text>
-
-          {filters
-            .filter((item): item is EventType => item !== 'All')
-            .map((type) => (
-              <Pressable
-                key={type}
-                disabled={saving}
-                onPress={() => addTestEvent(type)}
-                style={[
-                  styles.testButton,
-                  saving && styles.disabledButton,
-                ]}
-              >
-                <Text style={styles.testButtonText}>
-                  {saving ? 'Saving...' : `+ Add ${type} Test Event`}
-                </Text>
-              </Pressable>
-            ))}
-        </View>
 
         <Text style={styles.footer}>
           RentSecure • Shared event records

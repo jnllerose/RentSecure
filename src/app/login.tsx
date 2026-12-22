@@ -45,7 +45,7 @@ export default function LoginScreen() {
         mode === 'login'
           ? await api.login(phone.trim(), password)
           : await api.register(fullName.trim(), phone.trim(), password);
-      signIn(result.access_token);
+      signIn(result.access_token, result.refresh_token);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');
     } finally {

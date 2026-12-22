@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   Alert,
@@ -112,11 +112,15 @@ export default function SettingsScreen() {
     }
   };
 
+  const showDevices = () => {
+    router.push('/devices');
+  };
+
   const showDeviceInfo = () => {
     Alert.alert(
       'Device Information',
       'Device: RentSecure\n' +
-        'Hardware: Orange Pi Zero 2W\n' +
+        'Hardware: Raspberry Pi 4B\n' +
         `Connection: ${deviceStatus?.status ?? 'Unknown'}\n\n` +
         'Device details are shared through the RentSecure backend.'
     );
@@ -286,6 +290,28 @@ export default function SettingsScreen() {
 
       {/* Device Information */}
       <Text style={styles.sectionTitle}>DEVICE INFORMATION</Text>
+
+      <Pressable
+        style={({ pressed }) => [
+          styles.actionCard,
+          pressed && styles.pressedCard,
+        ]}
+        onPress={showDevices}
+        accessibilityRole="button"
+      >
+        <View style={styles.actionIcon}>
+          <Text style={styles.actionEmoji}>⎔</Text>
+        </View>
+
+        <View style={styles.actionText}>
+          <Text style={styles.settingTitle}>Devices</Text>
+          <Text style={styles.description}>
+            Register, pair (QR), and manage your device.
+          </Text>
+        </View>
+
+        <Text style={styles.chevron}>›</Text>
+      </Pressable>
 
       <Pressable
         style={({ pressed }) => [

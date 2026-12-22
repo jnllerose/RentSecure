@@ -294,7 +294,7 @@ export default function ContactsScreen() {
         <View style={styles.warningCard}>
           <Text style={styles.warningTitle}>Important</Text>
           <Text style={styles.warningText}>
-            Contacts are stored centrally and available to the Orange Pi
+            Contacts are stored centrally and available to the Raspberry Pi
             backend. GSM alert delivery still needs to be configured before
             contacts can receive RentSecure alerts.
           </Text>

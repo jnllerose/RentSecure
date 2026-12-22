@@ -167,10 +167,13 @@ export default function DevicesScreen() {
         </View>
 
         <View style={styles.faceNoteCard}>
+          <Text style={styles.faceNoteTitle}>Enroll your face</Text>
           <Text style={styles.faceNoteText}>
-            Face training runs on-device in ~2 seconds (up to 150 images). Run{' '}
-            python3 train_on_device.py on the Pi — its status shows on each
-            device below.
+            {'1. On the Pi: capture face images.\n'}
+            {'   python3 capture_training.py --name owner\n'}
+            {'2. Train on-device (~2 s, offline).\n'}
+            {'   python3 train_on_device.py\n'}
+            {'3. Confirm "Face trained" appears on your device below.'}
           </Text>
         </View>
 
@@ -342,6 +345,12 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
     marginBottom: 20,
+  },
+  faceNoteTitle: {
+    color: '#93681D',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 6,
   },
   faceNoteText: {
     color: '#795F32',

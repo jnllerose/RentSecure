@@ -6,11 +6,11 @@ import {
   type ReactNode,
 } from 'react';
 
-import { getAccessToken, setAccessToken } from './auth';
+import { clearTokens, getAccessToken, setTokens } from './auth';
 
 type AuthContextValue = {
   token: string | null;
-  signIn: (token: string) => void;
+  signIn: (access: string, refresh: string) => void;
   signOut: () => void;
 };
 
@@ -22,12 +22,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       token,
-      signIn: (t: string) => {
-        setAccessToken(t);
-        setToken(t);
+      signIn: (access: string, refresh: string) => {
+        setTokens(access, refresh);
+        setToken(access);
       },
       signOut: () => {
-        setAccessToken(null);
+        clearTokens();
         setToken(null);
       },
     }),

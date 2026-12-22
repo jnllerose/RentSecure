@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth';
+import { getAccessToken, getRefreshToken, setTokens } from './auth';
 
 export type EventType = 'Intrusion' | 'Voice SOS' | 'Device Status';
 export type SecurityMode = 'Home' | 'Away' | null;
@@ -44,6 +44,46 @@ function connectionError(): Error {
   );
 }
 
+async function fetchOnce(path: string, options: RequestInit): Promise<Response> {
+  const token = getAccessToken();
+  return fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  });
+}
+
+function handleFetchError(error: unknown): never {
+  if (error instanceof Error && error.name === 'AbortError') {
+    throw new Error(
+      `The RentSecure API at ${API_BASE_URL} did not respond within ${REQUEST_TIMEOUT_MS / 1000} seconds. Check that the backend is running and the API URL is correct.`
+    );
+  }
+  if (error instanceof TypeError) throw connectionError();
+  throw error;
+}
+
+async function refreshAccessToken(): Promise<boolean> {
+  const refresh = getRefreshToken();
+  if (!refresh) return false;
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as TokenPair;
+    setTokens(data.access_token, data.refresh_token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -54,24 +94,21 @@ async function request<T>(
   try {
     let response: Response;
     try {
-      const token = getAccessToken();
-      response = await fetch(`${API_BASE_URL}${path}`, {
-        ...options,
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...options.headers,
-        },
-      });
+      response = await fetchOnce(path, { ...options, signal: controller.signal });
     } catch (error) {
-      if (controller.signal.aborted) {
-        throw new Error(
-          `The RentSecure API at ${API_BASE_URL} did not respond within ${REQUEST_TIMEOUT_MS / 1000} seconds. Check that the backend is running and the API URL is correct.`
-        );
+      handleFetchError(error);
+    }
+
+    // If the access token expired, refresh it once and retry.
+    if (response.status === 401 && getRefreshToken()) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed) {
+        try {
+          response = await fetchOnce(path, { ...options, signal: controller.signal });
+        } catch (error) {
+          handleFetchError(error);
+        }
       }
-      if (error instanceof TypeError) throw connectionError();
-      throw error;
     }
 
     if (!response.ok) {

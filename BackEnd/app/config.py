@@ -55,7 +55,9 @@ def jwt_secret() -> str:
 
 
 def jwt_expiry_minutes() -> int:
-    return int(os.environ.get("JWT_EXPIRY_MINUTES", "30"))
+    # 7 days by default; the app auto-refreshes via the refresh token when it
+    # does expire, so this mainly avoids churn during normal use/testing.
+    return int(os.environ.get("JWT_EXPIRY_MINUTES", "10080"))
 
 
 def jwt_refresh_expiry_days() -> int:
