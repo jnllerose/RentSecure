@@ -669,3 +669,83 @@ def test_registered_faces_list_and_delete(client, device_headers):
     )
     assert ack.status_code == 200
     assert ack.json()["delete_face"] is None
+
+
+def test_face_preview_websocket(client, device_headers, tmp_path, monkeypatch):
+    from app.routers import face
+
+    monkeypatch.setattr(face, "PREVIEW_DIR", tmp_path / "previews")
+    token = client._headers["Authorization"].split(" ", 1)[1]
+    jpeg_bytes = b"\xff\xd8\xff\xe0ws-preview\xff\xd9"
+
+    up = client.post(
+        "/api/device/face-preview",
+        content=jpeg_bytes,
+        headers={**device_headers, "Content-Type": "image/jpeg"},
+    )
+    assert up.status_code == 200
+
+    with client._client.websocket_connect(f"/api/face-preview/ws?token={token}") as ws:
+        msg = ws.receive_json()
+        assert msg["frame"]
+        assert msg["updated_at"]
+
+
+def test_device_config_sync_ack_and_push_dispatch(client, device_headers, monkeypatch):
+    from app import push
+
+    client.post("/api/contacts", json={"name": "Primary", "phone": "+639123456789"})
+    client.post("/api/contacts", json={"name": "Backup", "phone": "09987654321"})
+    client.put("/api/settings", json={"acknowledgment_seconds": 45, "device_sounds": False})
+
+    cfg = client.get("/api/device/config", headers=device_headers)
+    assert cfg.status_code == 200
+    body = cfg.json()
+    assert [c["phone"] for c in body["contacts"]] == ["+639123456789", "09987654321"]
+    assert body["settings"]["acknowledgment_seconds"] == 45
+    assert body["settings"]["device_sounds"] is False
+
+    reg = client.post(
+        "/api/push-tokens",
+        json={"token": "ExponentPushToken[test-token-12345]", "platform": "android"},
+    )
+    assert reg.status_code == 201
+
+    sent_batches = []
+    monkeypatch.setattr(push, "_send_expo_messages", lambda msgs: sent_batches.append(msgs))
+
+    ev = client.post(
+        "/api/device/events",
+        json={"type": "Intrusion", "title": "Intruder", "details": "Door opened"},
+        headers=device_headers,
+    )
+    assert ev.status_code == 201
+    event_id = ev.json()["id"]
+
+    # Poll briefly because push dispatches on a daemon thread
+    import time
+
+    for _ in range(20):
+        if sent_batches:
+            break
+        time.sleep(0.05)
+    assert len(sent_batches) == 1
+    assert sent_batches[0][0]["to"] == "ExponentPushToken[test-token-12345]"
+    assert sent_batches[0][0]["data"]["event_id"] == event_id
+
+    # App acknowledges ("I'm safe") and Pi sees it
+    ack = client.post(f"/api/events/{event_id}/ack")
+    assert ack.status_code == 200
+    assert ack.json()["acknowledged_at"] is not None
+
+    pi_ev = client.get(f"/api/device/events/{event_id}", headers=device_headers).json()
+    assert pi_ev["acknowledged_at"] is not None
+
+    # Delete push token on logout
+    del_tok = client._client.request(
+        "DELETE",
+        "/api/push-tokens",
+        headers=client._headers,
+        json={"token": "ExponentPushToken[test-token-12345]", "platform": "android"},
+    )
+    assert del_tok.status_code == 204

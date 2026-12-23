@@ -30,9 +30,9 @@ def _safe_name(name: str) -> str:
 
 
 class PreviewStreamer:
-    """Holds the camera open at 320x240 and yields JPEG frames quickly."""
+    """Holds the camera open at 320x240 and yields lightweight JPEG frames quickly."""
 
-    def __init__(self, width=320, height=240, quality=50):
+    def __init__(self, width=320, height=240, quality=42):
         from picamera2 import Picamera2
 
         self.quality = quality
@@ -73,7 +73,7 @@ def capture_faces(
     preview_cb=None,
     progress_cb=None,
     cancel_check=None,
-    preview_interval=0.12,
+    preview_interval=0.065,
     raw_preview=False,
 ):
     """Capture up to `count` face frames within `max_duration` seconds.
@@ -148,7 +148,7 @@ def capture_faces(
                             (40, 200, 110),
                             2,
                         )
-                    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 50])
+                    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 42])
                     if ok:
                         raw = bytes(buf)
                         preview_cb(raw if raw_preview else base64.b64encode(raw).decode())

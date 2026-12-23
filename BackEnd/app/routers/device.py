@@ -5,11 +5,13 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from .. import auth, config, storage
+from .. import auth, config, push, storage
 from ..database import get_db
 from ..limiter import limiter
-from ..models import Device, DeviceState
+from ..models import Contact, Device, DeviceState
 from ..schemas import (
+    ContactOut,
+    DeviceConfigOut,
     DeviceStatusOut,
     DoorStatusIn,
     EventBatchIn,
@@ -23,7 +25,14 @@ from ..schemas import (
     PresignUploadIn,
     PresignUploadOut,
 )
-from .events import insert_event, insert_events, update_event
+from .events import (
+    ack_event_record,
+    get_event_record,
+    insert_event,
+    insert_events,
+    update_event,
+)
+from .settings import read_settings
 
 router = APIRouter(prefix="/api", tags=["device"])
 
@@ -147,14 +156,67 @@ def report_door_status(request: Request, payload: DoorStatusIn, db: Session = De
     "/device/events",
     response_model=EventOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_device)],
 )
 @limiter.limit("60/minute")
-def device_event(request: Request, payload: EventCreate, db: Session = Depends(get_db)):
+def device_event(
+    request: Request,
+    payload: EventCreate,
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
     """Device reports an intrusion / voice SOS / status change."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
-    return insert_event(db, payload)
+    out = insert_event(db, payload)
+    push.notify_event(
+        db,
+        event_id=out.id,
+        event_type=out.type,
+        title=out.title,
+        details=out.details,
+        owner_user_id=device.get("owner_user_id"),
+    )
+    return out
+
+
+@router.get(
+    "/device/config",
+    response_model=DeviceConfigOut,
+    dependencies=[Depends(require_device)],
+)
+def device_config(db: Session = Depends(get_db)):
+    """Return emergency contacts + alert settings so the Pi stays synced for GSM SMS."""
+    contacts = [
+        ContactOut(id=c.id, name=c.full_name, phone=c.contact_number)
+        for c in db.query(Contact).order_by(Contact.id.asc()).all()
+    ]
+    return DeviceConfigOut(contacts=contacts, settings=read_settings(db))
+
+
+@router.get(
+    "/device/events/{event_id}",
+    response_model=EventOut,
+    dependencies=[Depends(require_device)],
+)
+def device_get_event(event_id: int, db: Session = Depends(get_db)):
+    """Pi checks whether an alert event was acknowledged in the app ('I'm safe')."""
+    out = get_event_record(db, event_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return out
+
+
+@router.post(
+    "/device/events/{event_id}/ack",
+    response_model=EventOut,
+    dependencies=[Depends(require_device)],
+)
+def device_ack_event(event_id: int, db: Session = Depends(get_db)):
+    """Pi marks an event acknowledged after receiving an 'OK' SMS reply."""
+    out = ack_event_record(db, event_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return out
 
 
 @router.patch(
@@ -256,12 +318,26 @@ def device_media_presign(
 @router.post(
     "/device/events/batch",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_device)],
 )
 @limiter.limit("30/minute")
-def device_events_batch(request: Request, payload: EventBatchIn, db: Session = Depends(get_db)):
+def device_events_batch(
+    request: Request,
+    payload: EventBatchIn,
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
     """Flush a batch of buffered events (offline queue)."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
-    insert_events(db, payload.events)
-    return {"inserted": len(payload.events)}
+    created = insert_events(db, payload.events)
+    for out in created:
+        if out.type in ("Intrusion", "Voice SOS"):
+            push.notify_event(
+                db,
+                event_id=out.id,
+                event_type=out.type,
+                title=out.title,
+                details=out.details,
+                owner_user_id=device.get("owner_user_id"),
+            )
+    return {"inserted": len(created)}

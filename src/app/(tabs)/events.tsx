@@ -119,6 +119,18 @@ export default function EventsScreen() {
     }
   }
 
+  async function onAcknowledge(eventId: number) {
+    try {
+      const updated = await api.acknowledgeEvent(eventId);
+      setEvents((prev) => prev.map((e) => (e.id === eventId ? updated : e)));
+    } catch (error) {
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'Could not acknowledge event.'
+      );
+    }
+  }
+
   function clearHistory() {
     Alert.alert(
       'Clear Event History?',
@@ -310,6 +322,23 @@ export default function EventsScreen() {
                 <Text style={styles.eventDate}>
                   {formatDate(event.created_at)}
                 </Text>
+
+                {(event.type === 'Intrusion' || event.type === 'Voice SOS') && (
+                  <View style={styles.ackRow}>
+                    {event.acknowledged_at ? (
+                      <Text style={styles.ackBadge}>Acknowledged (Safe)</Text>
+                    ) : (
+                      <Pressable
+                        style={styles.ackButton}
+                        onPress={() => void onAcknowledge(event.id)}
+                      >
+                        <Text style={styles.ackButtonText}>
+                          I&apos;m safe · Stop SMS escalation
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
               </View>
             </View>
           ))
@@ -514,6 +543,30 @@ const styles = StyleSheet.create({
     color: '#8A9890',
     fontSize: 11,
     marginTop: 9,
+  },
+  ackRow: {
+    marginTop: 10,
+    alignItems: 'flex-start',
+  },
+  ackButton: {
+    backgroundColor: '#287252',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  ackButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  ackBadge: {
+    color: '#176548',
+    backgroundColor: '#DDEFE6',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    fontSize: 11,
+    fontWeight: '700',
   },
   mediaImage: {
     width: '100%',

@@ -13,7 +13,17 @@ from . import config
 from .database import get_db, init_db
 from .limiter import limiter
 from .models import BroadcastEvent, Device, User
-from .routers import auth, contacts, device, devices, events, face, settings, uploads
+from .routers import (
+    auth,
+    contacts,
+    device,
+    devices,
+    events,
+    face,
+    notifications,
+    settings,
+    uploads,
+)
 
 START_TIME = time.time()
 
@@ -50,6 +60,7 @@ app.include_router(settings.router)
 app.include_router(uploads.router)
 app.include_router(device.router)
 app.include_router(face.router)
+app.include_router(notifications.router)
 
 
 @app.get("/health", tags=["meta"])

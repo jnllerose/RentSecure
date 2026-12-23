@@ -1,6 +1,16 @@
+import asyncio
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from .. import auth
@@ -11,7 +21,6 @@ from ..schemas import EventCreate, EventOut, EventType, EventUpdate
 router = APIRouter(
     prefix="/api/events",
     tags=["events"],
-    dependencies=[Depends(auth.get_current_user)],
 )
 
 
@@ -28,6 +37,7 @@ def _to_out(event: BroadcastEvent) -> EventOut:
         created_at=event.timestamp,
         image_url=event.image_url,
         video_url=event.video_url,
+        acknowledged_at=event.acknowledged_at,
     )
 
 
@@ -78,7 +88,37 @@ def update_event(db: Session, event_id: int, payload: EventUpdate) -> EventOut |
     return _to_out(event)
 
 
-@router.get("", response_model=list[EventOut])
+def ack_event_record(db: Session, event_id: int) -> EventOut | None:
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == get_service_user_id(db),
+        )
+        .first()
+    )
+    if event is None:
+        return None
+    if not event.acknowledged_at:
+        event.acknowledged_at = utc_now()
+        db.commit()
+        db.refresh(event)
+    return _to_out(event)
+
+
+def get_event_record(db: Session, event_id: int) -> EventOut | None:
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == get_service_user_id(db),
+        )
+        .first()
+    )
+    return _to_out(event) if event is not None else None
+
+
+@router.get("", response_model=list[EventOut], dependencies=[Depends(auth.get_current_user)])
 def list_events(
     type: EventType | None = None,
     limit: int = Query(default=200, ge=1, le=1000),
@@ -93,27 +133,34 @@ def list_events(
     return [_to_out(r) for r in rows]
 
 
-@router.post("", response_model=EventOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=EventOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(auth.get_current_user)],
+)
 def create_event(payload: EventCreate, db: Session = Depends(get_db)):
     return insert_event(db, payload)
 
 
-@router.get("/{event_id}", response_model=EventOut)
+@router.get("/{event_id}", response_model=EventOut, dependencies=[Depends(auth.get_current_user)])
 def get_event(event_id: int, db: Session = Depends(get_db)):
-    event = (
-        db.query(BroadcastEvent)
-        .filter(
-            BroadcastEvent.event_id == event_id,
-            BroadcastEvent.user_id == get_service_user_id(db),
-        )
-        .first()
-    )
-    if event is None:
+    out = get_event_record(db, event_id)
+    if out is None:
         raise HTTPException(status_code=404, detail="Event not found")
-    return _to_out(event)
+    return out
 
 
-@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{event_id}/ack", response_model=EventOut, dependencies=[Depends(auth.get_current_user)])
+def acknowledge_event(event_id: int, db: Session = Depends(get_db)):
+    """Mark an event acknowledged ('I'm safe') to halt SMS escalation."""
+    out = ack_event_record(db, event_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return out
+
+
+@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(auth.get_current_user)])
 def delete_event(event_id: int, db: Session = Depends(get_db)):
     event = (
         db.query(BroadcastEvent)
@@ -130,10 +177,65 @@ def delete_event(event_id: int, db: Session = Depends(get_db)):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(auth.get_current_user)])
 def clear_events(db: Session = Depends(get_db)):
     db.query(BroadcastEvent).filter(
         BroadcastEvent.user_id == get_service_user_id(db)
     ).delete()
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.websocket("/ws")
+async def events_ws(websocket: WebSocket, token: str = Query(default="")):
+    """Stream newly created Intrusion / Voice SOS events to connected apps."""
+    db_gen = get_db()
+    db = next(db_gen)
+    try:
+        user = auth.decode_access_token(token, db) if token else None
+        if user is None:
+            await websocket.close(code=1008)
+            return
+        svc_uid = get_service_user_id(db)
+        latest = (
+            db.query(BroadcastEvent.event_id)
+            .filter(BroadcastEvent.user_id == svc_uid)
+            .order_by(BroadcastEvent.event_id.desc())
+            .first()
+        )
+        last_id = latest[0] if latest else 0
+    finally:
+        try:
+            next(db_gen, None)
+        except Exception:
+            pass
+
+    await websocket.accept()
+    try:
+        while True:
+            await asyncio.sleep(0.5)
+            db_gen = get_db()
+            db = next(db_gen)
+            try:
+                rows = (
+                    db.query(BroadcastEvent)
+                    .filter(
+                        BroadcastEvent.user_id == svc_uid,
+                        BroadcastEvent.event_id > last_id,
+                    )
+                    .order_by(BroadcastEvent.event_id.asc())
+                    .all()
+                )
+                for row in rows:
+                    last_id = row.event_id
+                    if row.event_type in ("Intrusion", "Voice SOS"):
+                        await websocket.send_json(_to_out(row).model_dump())
+            finally:
+                try:
+                    next(db_gen, None)
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        return

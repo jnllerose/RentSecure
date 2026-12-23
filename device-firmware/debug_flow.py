@@ -82,6 +82,8 @@ _state = {
     },
 }
 
+_latest_raw = None
+_latest_raw_lock = threading.Lock()
 _latest_jpeg = None
 _latest_jpeg_lock = threading.Lock()
 
@@ -250,7 +252,8 @@ def _thermal_loop() -> None:
 
 
 def _camera_loop() -> None:
-    global _latest_jpeg
+    """Dedicated capture + latest-frame AI worker (zero stale frame queue lag)."""
+    global _latest_jpeg, _latest_raw
     try:
         from picamera2 import Picamera2
 
@@ -262,15 +265,34 @@ def _camera_loop() -> None:
             )
         )
         picam2.start()
+        for _ in range(3):
+            picam2.capture_array()
+            time.sleep(0.04)
         log_trace("OV5647 camera stream started (%dx%d)" % (CAMERA["width"], CAMERA["height"]))
     except Exception as e:
         log_trace("Camera start error: %s" % e)
         return
 
+    def _drain_frames():
+        global _latest_raw
+        while not _stop_event.is_set():
+            try:
+                frame = picam2.capture_array()
+                with _latest_raw_lock:
+                    _latest_raw = frame
+            except Exception:
+                time.sleep(0.05)
+
+    threading.Thread(target=_drain_frames, daemon=True).start()
+
     try:
         while not _stop_event.is_set():
             t0 = time.monotonic()
-            bgr = picam2.capture_array()
+            with _latest_raw_lock:
+                bgr = _latest_raw
+            if bgr is None:
+                time.sleep(0.03)
+                continue
             annotated = bgr.copy()
 
             dets = _person_det.detect(bgr) if _person_det is not None else []
@@ -288,7 +310,7 @@ def _camera_loop() -> None:
 
             face_results = []
             if _face_rec is not None:
-                face_results = _face_rec.recognize_faces(bgr)
+                face_results = _face_rec.recognize_person_faces(bgr, dets)
                 for r in face_results:
                     x, y, w, h = r["box"]
                     color = (40, 220, 110) if r["match"] else (40, 70, 255)
@@ -307,7 +329,7 @@ def _camera_loop() -> None:
                         color,
                         2,
                     )
-            else:
+            elif dets:
                 from models import detect_faces
 
                 for x, y, w, h in detect_faces(bgr):

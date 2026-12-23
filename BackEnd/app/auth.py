@@ -38,6 +38,25 @@ def create_access_token(user_id: int) -> str:
     return jwt.encode(payload, config.jwt_secret(), algorithm="HS256")
 
 
+def decode_access_token(token: str, db: Session) -> dict | None:
+    """Validate a raw JWT access token and return the user dict, or None."""
+    try:
+        payload = jwt.decode(
+            token, config.jwt_secret(), algorithms=["HS256"]
+        )
+        user_id = int(payload["sub"])
+    except Exception:
+        return None
+    user = db.get(User, user_id)
+    if user is None:
+        return None
+    return {
+        "user_id": user.user_id,
+        "full_name": user.full_name,
+        "phone_no": user.phone_no,
+    }
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: Session = Depends(get_db),
@@ -48,27 +67,13 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
         )
-    try:
-        payload = jwt.decode(
-            credentials.credentials, config.jwt_secret(), algorithms=["HS256"]
-        )
-        user_id = int(payload["sub"])
-    except Exception:
+    user = decode_access_token(credentials.credentials, db)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
         )
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found",
-        )
-    return {
-        "user_id": user.user_id,
-        "full_name": user.full_name,
-        "phone_no": user.phone_no,
-    }
+    return user
 
 
 # ---------------------------------------------------------------------------

@@ -102,11 +102,16 @@ TRAINING = {
 # ---------------------------------------------------------------------------
 # Voice wake-word ("help") detection
 # ---------------------------------------------------------------------------
+from pathlib import Path as _Path
+
+_BASE_DIR = _Path(__file__).resolve().parent
+_VOSK_DIR = _BASE_DIR / "models" / "vosk-model-small-en-us-0.15"
+
 VOICE = {
-    "engine": "whisper",       # 'whisper' (requested) or 'vosk'
+    "engine": "vosk" if _VOSK_DIR.is_dir() else "whisper",  # prefer lightweight Vosk (capstone spec) when installed
     "vosk_model": "models/vosk-model-small-en-us-0.15",
     "phrases": ["help", "help me", "emergency"],
-    "whisper_model": "tiny.en",  # lightweight English Whisper model for Pi 4B 2GB
+    "whisper_model": "tiny.en",  # fallback English Whisper model for Pi 4B 2GB
     "whisper_chunk_sec": 3.0,    # seconds per audio chunk
     "whisper_rms_gate": 1500,    # require a clear, loud "help" (reduces false SOS)
     "sample_rate": 16000,
@@ -120,10 +125,10 @@ VOICE = {
 MODELS = {
     "face_recognizer": "models/face_recognizer.yml",    # OpenCV LBPH .yml (owner)
     "face_labels": "models/face_labels.json",           # {"0": "owner"} label map
-    "face_threshold": 75.0,                             # lower LBPH distance = better match
+    "face_threshold": 60.0,                             # stricter LBPH threshold (was 75.0)
     "face_size": 200,                                   # must match train_face.py
     "person_detector": "models/yolov8n_ncnn_model",     # lightweight NCNN YOLOv8n (320x320)
-    "person_conf": 0.40,
+    "person_conf": 0.26,                                # tuned for close-up / partial-body entry
     "person_iou": 0.45,
     "person_threads": 2,                                # cap to 2 of 4 Pi cores
 }

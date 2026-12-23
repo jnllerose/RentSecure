@@ -2,12 +2,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
 import { useAuth } from '@/lib/auth-context';
+import { useSecurityAlertNotifications } from '@/lib/notifications';
 
 const GREEN = '#287252';
 const MUTED = '#87948D';
 
 export default function TabsLayout() {
   const { token } = useAuth();
+  useSecurityAlertNotifications(token);
   if (!token) return <Redirect href="/login" />;
 
   return (

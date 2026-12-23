@@ -42,6 +42,7 @@ class BroadcastEvent(Base):
     event_details = Column(Text, nullable=True)
     image_url = Column(String, nullable=True)
     video_url = Column(String, nullable=True)
+    acknowledged_at = Column(String, nullable=True)
     timestamp = Column(String, nullable=True)
 
 
@@ -88,3 +89,14 @@ class RefreshToken(Base):
     expires_at = Column(String, nullable=False)
     created_at = Column(String, default=_utc_now)
     revoked_at = Column(String, nullable=True)
+
+
+class PushToken(Base):
+    __tablename__ = "push_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String, nullable=False, unique=True, index=True)
+    platform = Column(String, nullable=False, default="android")
+    created_at = Column(String, default=_utc_now)
+    updated_at = Column(String, default=_utc_now)

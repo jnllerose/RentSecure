@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import { clearTokens, getAccessToken, setTokens } from './auth';
+import { clearPushTokenWithBackend } from './notifications';
 
 type AuthContextValue = {
   token: string | null;
@@ -27,8 +28,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setToken(access);
       },
       signOut: () => {
-        clearTokens();
-        setToken(null);
+        void clearPushTokenWithBackend().finally(() => {
+          clearTokens();
+          setToken(null);
+        });
       },
     }),
     [token]

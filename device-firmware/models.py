@@ -66,13 +66,23 @@ def _get_face_cascade():
 # ---------------------------------------------------------------------------
 # Face detection (built-in, no download)
 # ---------------------------------------------------------------------------
-def detect_faces(image, scale_factor=1.1, min_neighbors=5, min_size=(60, 60)):
-    """Return a list of (x, y, w, h) face boxes in a BGR image."""
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
-    gray = cv2.equalizeHist(gray)
-    return _get_face_cascade().detectMultiScale(
-        gray, scale_factor, min_neighbors, minSize=min_size
+def detect_faces(image, scale_factor=1.1, min_neighbors=7, min_size=(65, 65)):
+    """Return a list of (x, y, w, h) face boxes in a BGR image, filtering out flat walls."""
+    raw_gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    eq = cv2.equalizeHist(raw_gray)
+    candidates = _get_face_cascade().detectMultiScale(
+        eq, scale_factor, min_neighbors, minSize=min_size
     )
+    filtered = []
+    for (x, y, w, h) in candidates:
+        ratio = float(w) / max(1.0, float(h))
+        if not (0.7 <= ratio <= 1.4):
+            continue
+        crop = raw_gray[y:y + h, x:x + w]
+        if crop.size == 0 or float(np.std(crop)) < 14.0:
+            continue
+        filtered.append((int(x), int(y), int(w), int(h)))
+    return filtered
 
 
 def largest_face(image, **kwargs):
@@ -107,7 +117,7 @@ class FaceRecognizer:
     def __init__(self, model_path=None, labels=None, threshold=None, size=None):
         self.recognizer = None
         self.labels = {}
-        self.threshold = MODELS.get("face_threshold", 75.0) if threshold is None else float(threshold)
+        self.threshold = MODELS.get("face_threshold", 60.0) if threshold is None else float(threshold)
         self.size = MODELS.get("face_size", 200) if size is None else int(size)
         if isinstance(labels, (str, Path)):
             self.labels = load_labels_file(labels)
@@ -131,16 +141,21 @@ class FaceRecognizer:
         return self
 
     def preprocess(self, face_img):
-        gray = cv2.cvtColor(face_img, cv2.COLOR_BGR2GRAY) if face_img.ndim == 3 else face_img
-        if self.size and (gray.shape[0] != self.size or gray.shape[1] != self.size):
-            gray = cv2.resize(gray, (self.size, self.size), interpolation=cv2.INTER_AREA)
-        return cv2.equalizeHist(gray)
+        raw_gray = cv2.cvtColor(face_img, cv2.COLOR_BGR2GRAY) if face_img.ndim == 3 else face_img
+        raw_std = float(np.std(raw_gray)) if raw_gray.size else 0.0
+        if self.size and (raw_gray.shape[0] != self.size or raw_gray.shape[1] != self.size):
+            gray = cv2.resize(raw_gray, (self.size, self.size), interpolation=cv2.INTER_AREA)
+        else:
+            gray = raw_gray
+        return cv2.equalizeHist(gray), raw_std
 
     def recognize(self, face_img):
         """Return (label_id, distance, name, is_match). LOWER distance = better match."""
         if self.recognizer is None:
             raise RuntimeError("No recognizer loaded. Call load(path) first.")
-        gray = self.preprocess(face_img)
+        gray, raw_std = self.preprocess(face_img)
+        if raw_std < 14.0:
+            return -1, 999.0, "rejected", False
         label, distance = self.recognizer.predict(gray)
         name = self.labels.get(label, "id_%d" % label)
         is_match = float(distance) <= self.threshold
@@ -160,8 +175,46 @@ class FaceRecognizer:
             })
         return results
 
-    def recognize_largest_face(self, frame):
-        """Recognize the largest face in a full frame, or None if no face."""
+    def recognize_person_faces(self, frame, person_boxes):
+        """Run face detection/LBPH ONLY inside the upper region of YOLO person boxes.
+
+        Prevents flat walls, door frames, or background textures from being
+        classified as a registered face.
+        """
+        if not person_boxes:
+            return []
+        h_img, w_img = frame.shape[:2]
+        results = []
+        for det in person_boxes:
+            x1, y1, x2, y2 = int(det[0]), int(det[1]), int(det[2]), int(det[3])
+            bw = max(1, x2 - x1)
+            bh = max(1, y2 - y1)
+            rx1 = max(0, x1 - int(bw * 0.1))
+            rx2 = min(w_img, x2 + int(bw * 0.1))
+            ry1 = max(0, y1 - int(bh * 0.1))
+            ry2 = min(h_img, y1 + int(bh * 0.7))
+            if rx2 - rx1 < 65 or ry2 - ry1 < 65:
+                continue
+            roi = frame[ry1:ry2, rx1:rx2]
+            for (fx, fy, fw, fh) in detect_faces(roi):
+                label, dist, name, is_match = self.recognize(roi[fy:fy + fh, fx:fx + fw])
+                results.append({
+                    "box": (rx1 + int(fx), ry1 + int(fy), int(fw), int(fh)),
+                    "label": label,
+                    "distance": round(dist, 1),
+                    "name": name,
+                    "match": is_match,
+                })
+        return results
+
+    def recognize_largest_face(self, frame, person_boxes=None):
+        """Recognize the largest face (optionally gated to YOLO person boxes)."""
+        if person_boxes is not None:
+            results = self.recognize_person_faces(frame, person_boxes)
+            if not results:
+                return None
+            best = max(results, key=lambda r: r["box"][2] * r["box"][3])
+            return best["box"], best["label"], best["distance"], best["name"], best["match"]
         box = largest_face(frame)
         if box is None:
             return None

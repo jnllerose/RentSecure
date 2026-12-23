@@ -25,6 +25,7 @@ Run:
 import argparse
 import json
 import queue
+import threading
 import time
 
 import numpy as np
@@ -97,6 +98,14 @@ class VoskTrigger:
         self.gain = MIC["gain"] if gain is None else gain
         self._q = queue.Queue(maxsize=32)
         self._last = 0.0
+        self._paused = threading.Event()
+
+    def pause(self):
+        """Temporarily pause recognition so camera/YOLO has full Pi CPU."""
+        self._paused.set()
+
+    def resume(self):
+        self._paused.clear()
 
     def _callback(self, indata, frames, t, status):
         if status:
@@ -139,6 +148,9 @@ class VoskTrigger:
             print("Listening for:", ", ".join(self.phrases), "(Ctrl+C to stop)")
             start = time.monotonic()
             while timeout is None or (time.monotonic() - start) < timeout:
+                if self._paused.is_set():
+                    time.sleep(0.15)
+                    continue
                 try:
                     pcm = self._q.get(timeout=0.5)
                 except queue.Empty:
@@ -174,6 +186,14 @@ class WhisperTrigger:
         self.rms_gate = VOICE.get("whisper_rms_gate", 180) if rms_gate is None else rms_gate
         self.gain = MIC["gain"] if gain is None else gain
         self._last = 0.0
+        self._paused = threading.Event()
+
+    def pause(self):
+        """Temporarily pause Whisper chunks so camera/YOLO has full Pi CPU."""
+        self._paused.set()
+
+    def resume(self):
+        self._paused.clear()
 
         # Prefer faster-whisper (int8, 2 threads); fall back to pywhispercpp
         try:
@@ -242,7 +262,12 @@ class WhisperTrigger:
               % (self.backend, self.model_size, chunk, ", ".join(self.phrases)))
         start = time.monotonic()
         while timeout is None or (time.monotonic() - start) < timeout:
+            if self._paused.is_set():
+                time.sleep(0.15)
+                continue
             audio, rms = self._record_16k(chunk)
+            if self._paused.is_set():
+                continue
             if rms < self.rms_gate:
                 print("  [quiet rms=%.0f] skipped" % rms)
                 continue

@@ -4,10 +4,13 @@
 import json
 import threading
 import time
+from pathlib import Path
 
 from backend_client import BackendClient
 from device_identity import load_identity
 from offline_queue import OfflineQueue
+
+CONFIG_CACHE_PATH = Path(__file__).resolve().parent / ".synced_config.json"
 
 # Map firmware-internal event types to the backend's EventType enum.
 EVENT_TYPE_MAP = {
@@ -40,7 +43,16 @@ class CloudSync:
         self.flush_interval = flush_interval
         self.clip_duration = clip_duration
         self.gsm = gsm
-        self.contacts = list(contacts or [])
+        self._cli_contacts = list(contacts or [])
+        self.contacts = list(self._cli_contacts)
+        self.settings = {
+            "intrusion_alerts": True,
+            "voice_sos_alerts": True,
+            "device_sounds": True,
+            "snapshot_alerts": True,
+            "acknowledgment_seconds": 30,
+        }
+        self._load_cached_config()
         self.media = media
         self._firmware = None
         self._stop = threading.Event()
@@ -75,9 +87,7 @@ class CloudSync:
         return self
 
     def _handle_alarm(self, state):
-        """Send SMS + snapshot immediately, then record and attach an 8s video clip."""
-        self._notify_sms()
-
+        """Send primary SMS + snapshot immediately, record 8s clip, and escalate SMS."""
         alarm_type = state.get("type", "intrusion")
         verify_details = state.get("details", "")
         frame = state.get("frame")
@@ -85,12 +95,17 @@ class CloudSync:
         image_url, media_path = self._capture_snapshot(frame)
 
         if alarm_type == "voice_sos":
-            self.report(
+            ok, event_id = self.report(
                 "Voice SOS",
                 "Voice SOS triggered",
                 details=verify_details,
                 image_url=image_url,
                 media_path=media_path,
+            )
+            self._start_sms_escalation(
+                event_id,
+                "voice_sos",
+                "RentSecure VOICE SOS: Emergency phrase heard! Reply OK if safe.",
             )
             return
 
@@ -109,6 +124,12 @@ class CloudSync:
             details=recording_note,
             image_url=image_url,
             media_path=media_path,
+        )
+
+        self._start_sms_escalation(
+            event_id,
+            "intrusion",
+            "RentSecure INTRUSION ALERT: Unregistered person detected! Reply OK if safe.",
         )
 
         if self.media is None:
@@ -155,17 +176,57 @@ class CloudSync:
         print("[cloud] snapshot saved locally (offline):", snap)
         return None, str(snap)
 
-    def _notify_sms(self):
+    def _start_sms_escalation(self, event_id, alarm_type, message):
+        threading.Thread(
+            target=self._notify_sms_with_escalation,
+            args=(event_id, alarm_type, message),
+            daemon=True,
+        ).start()
+
+    def _notify_sms_with_escalation(self, event_id, alarm_type, message):
         if self.gsm is None or not self.contacts:
             return
+        if alarm_type == "intrusion" and not self.settings.get("intrusion_alerts", True):
+            return
+        if alarm_type == "voice_sos" and not self.settings.get("voice_sos_alerts", True):
+            return
+
+        contacts = list(self.contacts)
+        primary = contacts[0]
         try:
-            results = self.gsm.send_alert(
-                self.contacts, "RentSecure: Intrusion detected!"
-            )
-            for number, ok in results:
-                print("[cloud] SMS %s -> %s" % ("sent" if ok else "FAILED", number))
+            ok, resp = self.gsm.send_sms(primary, message)
+            print("[cloud] primary SMS %s -> %s (%s)" % ("sent" if ok else "FAILED", primary, resp))
         except Exception as e:
-            print("[cloud] SMS error:", e)
+            print("[cloud] primary SMS error:", e)
+
+        remaining = contacts[1:]
+        if not remaining:
+            return
+
+        ack_sec = float(self.settings.get("acknowledgment_seconds", 30))
+        deadline = time.monotonic() + ack_sec
+        while time.monotonic() < deadline and not self._stop.is_set():
+            if self._firmware is not None and str(getattr(self._firmware.state, "value", "")) == "home":
+                print("[cloud] disarmed during ack window — SMS escalation cancelled")
+                return
+            if event_id is not None and self.client.is_event_acknowledged(event_id):
+                print("[cloud] app acknowledged ('I'm safe') — SMS escalation cancelled")
+                return
+            if self.gsm.check_reply_ok():
+                print("[cloud] primary replied OK via SMS — escalation cancelled")
+                if event_id is not None:
+                    self.client.ack_event(event_id)
+                return
+            self._stop.wait(2.0)
+
+        if self._stop.is_set():
+            return
+        try:
+            results = self.gsm.send_alert(remaining, message + " (ESCALATED)")
+            for number, ok in results:
+                print("[cloud] escalated SMS %s -> %s" % ("sent" if ok else "FAILED", number))
+        except Exception as e:
+            print("[cloud] escalated SMS error:", e)
 
     def report(
         self,
@@ -192,13 +253,55 @@ class CloudSync:
             return True, None
 
     def start(self):
+        self._sync_config()
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         threading.Thread(target=self._door_loop, daemon=True).start()
+        threading.Thread(target=self._config_loop, daemon=True).start()
         threading.Thread(target=self._flush_loop, daemon=True).start()
         threading.Thread(target=self._ota_loop, daemon=True).start()
         threading.Thread(target=self._face_command_loop, daemon=True).start()
         threading.Thread(target=self._sync_existing_faces, daemon=True).start()
         return self
+
+    def _load_cached_config(self):
+        try:
+            if CONFIG_CACHE_PATH.exists():
+                data = json.loads(CONFIG_CACHE_PATH.read_text(encoding="utf-8"))
+                self._apply_config(data, save=False)
+        except Exception:
+            pass
+
+    def _apply_config(self, data, save=True):
+        if not isinstance(data, dict):
+            return
+        if not self._cli_contacts and isinstance(data.get("contacts"), list):
+            self.contacts = [
+                c["phone"] for c in data["contacts"] if isinstance(c, dict) and c.get("phone")
+            ]
+        if isinstance(data.get("settings"), dict):
+            self.settings.update(data["settings"])
+            if self._firmware is not None:
+                self._firmware.buzzer_enabled = bool(self.settings.get("device_sounds", True))
+        if save:
+            try:
+                CONFIG_CACHE_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+
+    def _sync_config(self):
+        try:
+            cfg = self.client.get_device_config()
+            if cfg:
+                self._apply_config(cfg, save=True)
+        except Exception as e:
+            print("[cloud] config sync error:", e)
+
+    def _config_loop(self):
+        while not self._stop.is_set():
+            self._stop.wait(60.0)
+            if self._stop.is_set():
+                break
+            self._sync_config()
 
     def _sync_existing_faces(self):
         """Report already-trained faces on disk so the app can list them."""
@@ -290,11 +393,19 @@ class CloudSync:
                 print("[cloud] face command error:", e)
             self._stop.wait(wait_sec)
 
+    def _set_voice_paused(self, paused: bool) -> None:
+        if self._firmware is None or self._firmware.voice is None:
+            return
+        fn = "pause" if paused else "resume"
+        if hasattr(self._firmware.voice, fn):
+            getattr(self._firmware.voice, fn)()
+
     def _preview_loop(self):
         from face_capture import PreviewStreamer
 
+        self._set_voice_paused(True)
         try:
-            streamer = PreviewStreamer(width=320, height=240, quality=50)
+            streamer = PreviewStreamer(width=320, height=240, quality=42)
             try:
                 while not self._stop.is_set() and not self._preview_stop.is_set():
                     t0 = time.monotonic()
@@ -302,16 +413,19 @@ class CloudSync:
                     if raw:
                         self.client.upload_face_preview_bytes(raw)
                     elapsed = time.monotonic() - t0
-                    if elapsed < 0.12:
-                        self._preview_stop.wait(0.12 - elapsed)
+                    if elapsed < 0.065:
+                        self._preview_stop.wait(0.065 - elapsed)
             finally:
                 streamer.close()
         except Exception as e:
             print("[cloud] preview error:", e)
+        finally:
+            self._set_voice_paused(False)
 
     def _run_capture(self):
         from face_capture import DEFAULT_CAPTURE_COUNT, capture_faces
 
+        self._set_voice_paused(True)
         try:
             captured = capture_faces(
                 name=None,
@@ -321,6 +435,7 @@ class CloudSync:
                 preview_cb=lambda raw: self.client.upload_face_preview_bytes(raw),
                 progress_cb=lambda n: self.client.report_face_status("in_progress", n),
                 cancel_check=lambda: self._stop.is_set() or self._capture_cancel.is_set(),
+                preview_interval=0.065,
                 raw_preview=True,
             )
             if self._capture_cancel.is_set() or self._stop.is_set():
@@ -335,6 +450,8 @@ class CloudSync:
         except Exception as e:
             self.client.report_face_status("failed")
             print("[cloud] face capture error:", e)
+        finally:
+            self._set_voice_paused(False)
 
     def _run_training(self, name="owner"):
         from face_capture import finalize_enrollment, list_registered_faces

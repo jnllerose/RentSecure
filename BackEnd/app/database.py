@@ -43,6 +43,7 @@ def _migrate_missing_columns(engine) -> None:
         ],
         "broadcasts_events": [
             ("video_url", "VARCHAR"),
+            ("acknowledged_at", "VARCHAR"),
         ],
         "devices": [
             ("face_label", "VARCHAR"),

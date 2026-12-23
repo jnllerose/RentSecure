@@ -7,11 +7,14 @@ Wants=network-online.target
 Type=simple
 # Paths for the reference Raspberry Pi (user "adminpi"). Adjust if your Pi differs.
 WorkingDirectory=/home/adminpi/RentSecure/device-firmware
-ExecStart=/home/adminpi/RentSecure/sensor-tests/venv/bin/python run.py --with-media
+ExecStart=/home/adminpi/RentSecure/sensor-tests/venv/bin/python run.py --with-media --with-gsm
 Restart=always
 RestartSec=5
 User=adminpi
 Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+Environment=MKL_NUM_THREADS=2
 
 [Install]
 WantedBy=multi-user.target

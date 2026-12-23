@@ -11,6 +11,7 @@ export type SecurityEvent = {
   created_at: string;
   image_url: string | null;
   video_url: string | null;
+  acknowledged_at: string | null;
 };
 
 export type Contact = {
@@ -40,6 +41,16 @@ const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000'
 ).replace(/\/+$/, '');
 const REQUEST_TIMEOUT_MS = 10_000;
+
+export function facePreviewWsUrl(token: string): string {
+  const wsBase = API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  return `${wsBase}/api/face-preview/ws?token=${encodeURIComponent(token)}`;
+}
+
+export function eventsWsUrl(token: string): string {
+  const wsBase = API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  return `${wsBase}/api/events/ws?token=${encodeURIComponent(token)}`;
+}
 
 function connectionError(): Error {
   return new Error(
@@ -206,6 +217,18 @@ export const api = {
       4_000
     ),
   getEvents: () => request<SecurityEvent[]>('/api/events'),
+  acknowledgeEvent: (id: number) =>
+    request<SecurityEvent>(`/api/events/${id}/ack`, { method: 'POST' }),
+  registerPushToken: (token: string, platform: string) =>
+    request<{ registered: boolean }>('/api/push-tokens', {
+      method: 'POST',
+      body: JSON.stringify({ token, platform }),
+    }),
+  unregisterPushToken: (token: string, platform: string) =>
+    request<void>('/api/push-tokens', {
+      method: 'DELETE',
+      body: JSON.stringify({ token, platform }),
+    }),
   createEvent: (event: Omit<SecurityEvent, 'id' | 'created_at'>) =>
     request<SecurityEvent>('/api/events', {
       method: 'POST',

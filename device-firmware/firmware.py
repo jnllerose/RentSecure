@@ -53,6 +53,7 @@ class Firmware:
         self.alarm_duration = alarm_duration
 
         self.state = State.HOME
+        self.buzzer_enabled = True
         self._stop = threading.Event()
         self._face_lock = threading.Lock()
 
@@ -288,6 +289,9 @@ class Firmware:
 
         from test_thermal import read_pixels
 
+        if self.voice is not None and hasattr(self.voice, "pause"):
+            self.voice.pause()
+
         picam2 = None
         if self.person is not None:
             try:
@@ -301,6 +305,10 @@ class Firmware:
                     )
                 )
                 picam2.start()
+                # Flush initial stale/auto-exposure frames before verifying
+                for _ in range(3):
+                    picam2.capture_array()
+                    time.sleep(0.05)
             except Exception as e:
                 print("[firmware] camera start failed:", e)
                 picam2 = None
@@ -320,7 +328,7 @@ class Firmware:
 
             with self._face_lock:
                 face_rec = self.face
-            threshold = getattr(face_rec, "threshold", MODELS.get("face_threshold", 75.0))
+            threshold = getattr(face_rec, "threshold", MODELS.get("face_threshold", 60.0))
 
             while (
                 frames_checked < max_frames
@@ -356,9 +364,11 @@ class Firmware:
 
                 # 2) Camera + YOLO + Face check on this step
                 bgr = picam2.capture_array() if picam2 is not None else None
+                dets = []
                 has_person = False
                 if bgr is not None and self.person is not None:
-                    has_person = self.person.person_present(bgr)
+                    dets = self.person.detect(bgr)
+                    has_person = len(dets) > 0
                     if has_person:
                         person_hits += 1
                         if best_frame is None:
@@ -369,7 +379,7 @@ class Firmware:
 
                 face_msg = "skipped"
                 if bgr is not None and has_person and face_rec is not None:
-                    is_owner, name, dist, saw_face = self._check_face(bgr, face_rec)
+                    is_owner, name, dist, saw_face = self._check_face(bgr, face_rec, dets)
                     if saw_face:
                         face_frames += 1
                         best_face_frame = bgr
@@ -436,6 +446,8 @@ class Firmware:
             )
             return True, False, None, chosen_frame, summary
         finally:
+            if self.voice is not None and hasattr(self.voice, "resume"):
+                self.voice.resume()
             if picam2 is not None:
                 try:
                     picam2.stop()
@@ -443,13 +455,13 @@ class Firmware:
                 except Exception:
                     pass
 
-    def _check_face(self, frame, face_rec=None):
+    def _check_face(self, frame, face_rec=None, person_boxes=None):
         """Return (is_owner, name, distance, saw_face)."""
         rec = face_rec if face_rec is not None else self.face
         if rec is None:
             return False, None, 999.0, False
         try:
-            result = rec.recognize_largest_face(frame)
+            result = rec.recognize_largest_face(frame, person_boxes=person_boxes)
             if result is None:
                 return False, None, 999.0, False
             _box, _label, dist, name, is_match = result
@@ -470,8 +482,10 @@ class Firmware:
     def _run_alarm(self) -> None:
         deadline = time.monotonic() + self.alarm_duration
         while time.monotonic() < deadline and self.state == State.ALARM:
-            if self.buzzer:
+            if self.buzzer and self.buzzer_enabled:
                 self.buzzer.on()  # active-low: GPIO LOW = sound
+            elif self.buzzer:
+                self.buzzer.off()
             self._toggle_led("red")
             time.sleep(0.25)
         self._silence_alarm()

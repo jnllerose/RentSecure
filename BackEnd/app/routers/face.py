@@ -4,6 +4,7 @@ The Raspberry Pi uploads captured face images (device auth). The laptop
 downloads them as a ZIP (user auth), trains the LBPH recognizer, uploads the
 trained model, and the Pi downloads it (device auth).
 """
+import asyncio
 import base64
 import io
 import json
@@ -13,7 +14,17 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from .. import auth, storage
@@ -280,6 +291,52 @@ def get_face_preview(
         "updated_at": updated_at,
         "unchanged": False,
     }
+
+
+@router.websocket("/face-preview/ws")
+async def face_preview_ws(websocket: WebSocket, token: str = Query(default="")):
+    """Push new face preview JPEG frames to the app with zero HTTP poll overhead."""
+    from ..database import get_db
+
+    db_gen = get_db()
+    db = next(db_gen)
+    try:
+        user = auth.decode_access_token(token, db) if token else None
+    finally:
+        try:
+            next(db_gen, None)
+        except Exception:
+            pass
+
+    if user is None:
+        await websocket.close(code=1008)
+        return
+
+    await websocket.accept()
+    path = PREVIEW_DIR / ("owner_%d.jpg" % user["user_id"])
+    last_mtime = None
+    try:
+        while True:
+            if path.exists():
+                try:
+                    mtime = path.stat().st_mtime_ns
+                    if mtime != last_mtime:
+                        data = path.read_bytes()
+                        if data:
+                            last_mtime = mtime
+                            await websocket.send_json(
+                                {
+                                    "frame": base64.b64encode(data).decode(),
+                                    "updated_at": str(mtime),
+                                }
+                            )
+                except OSError:
+                    pass
+            await asyncio.sleep(0.04)
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        return
 
 
 @router.post("/face-enrollment/start", status_code=status.HTTP_202_ACCEPTED)

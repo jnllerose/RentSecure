@@ -61,15 +61,19 @@ def collect_faces(max_images):
             if bgr is None:
                 skipped += 1
                 continue
-            box = largest_face(bgr)
+            box = largest_face(bgr, min_neighbors=6, min_size=(65, 65))
             if box is None:
                 skipped += 1
                 continue
             x, y, w, h = box
-            gray = cv2.cvtColor(bgr[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
-            gray = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA)
+            raw_gray = cv2.cvtColor(bgr[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+            if float(np.std(raw_gray)) < 14.0:
+                skipped += 1
+                continue
+            gray = cv2.resize(raw_gray, (size, size), interpolation=cv2.INTER_AREA)
             gray = cv2.equalizeHist(gray)
             samples.append((label_id, name, gray))
+            samples.append((label_id, name, cv2.flip(gray, 1)))
         label_id += 1
 
     if not samples:

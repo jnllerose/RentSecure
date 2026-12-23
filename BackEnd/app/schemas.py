@@ -40,6 +40,7 @@ class EventOut(BaseModel):
     created_at: str
     image_url: str | None = None
     video_url: str | None = None
+    acknowledged_at: str | None = None
 
 
 class EventBatchIn(BaseModel):
@@ -265,3 +266,14 @@ class FaceConfirmIn(BaseModel):
 
 class FacePreviewIn(BaseModel):
     frame: str = Field(min_length=1)  # base64-encoded downscaled JPEG
+
+
+# ---------- Push Notifications & Device Config ----------
+class PushTokenIn(BaseModel):
+    token: str = Field(min_length=10, max_length=255)
+    platform: str = Field(default="android", max_length=32)
+
+
+class DeviceConfigOut(BaseModel):
+    contacts: list[ContactOut]
+    settings: SettingsOut

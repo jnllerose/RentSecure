@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,10 +15,27 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 
-import { api, type Device, type FaceProfile } from '@/lib/api';
+import { api, facePreviewWsUrl, type Device, type FaceProfile } from '@/lib/api';
+import { getAccessToken } from '@/lib/auth';
 
 const GUIDANCE = ['Look straight', 'Turn left', 'Turn right', 'Look up', 'Look down'];
 const TARGET_FACE_COUNT = 50;
+
+const FacePreviewImage = memo(function FacePreviewImage({
+  frame,
+  style,
+}: {
+  frame: string;
+  style: object;
+}) {
+  return (
+    <Image
+      source={{ uri: `data:image/jpeg;base64,${frame}` }}
+      style={style}
+      fadeDuration={0}
+    />
+  );
+});
 
 function faceStatusInfo(
   status: string | null,
@@ -274,8 +291,12 @@ export default function DevicesScreen() {
   useEffect(() => {
     if (phase !== 'preview' && phase !== 'collecting') return;
     let active = true;
+    let ws: WebSocket | null = null;
+    let pollingStarted = false;
 
     async function pollPreview() {
+      if (pollingStarted) return;
+      pollingStarted = true;
       while (active) {
         try {
           const p = await api.getFacePreview(lastPreviewAtRef.current);
@@ -285,13 +306,44 @@ export default function DevicesScreen() {
             if (p.updated_at) lastPreviewAtRef.current = p.updated_at;
           }
         } catch {}
-        await new Promise((resolve) => setTimeout(resolve, 80));
+        await new Promise((resolve) => setTimeout(resolve, 60));
       }
     }
 
-    void pollPreview();
+    const token = getAccessToken();
+    if (token && typeof WebSocket !== 'undefined') {
+      try {
+        ws = new WebSocket(facePreviewWsUrl(token));
+        ws.onmessage = (event) => {
+          if (!active) return;
+          try {
+            const msg = JSON.parse(String(event.data));
+            if (msg?.frame) {
+              setPreview(msg.frame);
+              if (msg.updated_at) lastPreviewAtRef.current = msg.updated_at;
+            }
+          } catch {}
+        };
+        ws.onerror = () => {
+          if (active) void pollPreview();
+        };
+        ws.onclose = () => {
+          if (active) void pollPreview();
+        };
+      } catch {
+        void pollPreview();
+      }
+    } else {
+      void pollPreview();
+    }
+
     return () => {
       active = false;
+      if (ws) {
+        try {
+          ws.close();
+        } catch {}
+      }
     };
   }, [phase]);
 
@@ -370,11 +422,7 @@ export default function DevicesScreen() {
                     : `Training model for ${faceName || 'person'}…`}
           </Text>
           {preview != null && (phase === 'preview' || phase === 'collecting') && (
-            <Image
-              source={{ uri: `data:image/jpeg;base64,${preview}` }}
-              style={styles.preview}
-              fadeDuration={0}
-            />
+            <FacePreviewImage frame={preview} style={styles.preview} />
           )}
           {phase === 'collecting' && (
             <View style={styles.progressWrap}>

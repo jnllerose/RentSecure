@@ -288,3 +288,32 @@ class BackendClient:
         """Upload a batch of buffered events. Returns (ok, body)."""
         s, body = self._post("/api/device/events/batch", {"events": events}, timeout=30.0)
         return s == 201, body
+
+    def get_device_config(self):
+        """Fetch synced emergency contacts + alert settings from the backend."""
+        s, body = self._get("/api/device/config", timeout=10.0)
+        if s != 200:
+            return None
+        try:
+            return json.loads(body)
+        except Exception:
+            return None
+
+    def is_event_acknowledged(self, event_id):
+        """Return True if the event was acknowledged ('I'm safe') in the app."""
+        if event_id is None:
+            return False
+        s, body = self._get(f"/api/device/events/{int(event_id)}", timeout=5.0)
+        if s != 200:
+            return False
+        try:
+            return bool(json.loads(body).get("acknowledged_at"))
+        except Exception:
+            return False
+
+    def ack_event(self, event_id):
+        """Mark an event acknowledged after an 'OK' GSM SMS reply."""
+        if event_id is None:
+            return False
+        s, _body = self._post(f"/api/device/events/{int(event_id)}/ack", {}, timeout=5.0)
+        return s == 200
