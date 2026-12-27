@@ -185,6 +185,10 @@ export const api = {
     }),
   deleteDevice: (id: string) =>
     request<void>(`/api/devices/${id}`, { method: 'DELETE' }),
+  transferDevice: (id: string) =>
+    request<{ transferred: boolean; device_id: string }>(`/api/devices/${id}/transfer`, {
+      method: 'POST',
+    }),
   startFaceEnrollment: () =>
     request<{ status: string; device_id: string }>('/api/face-enrollment', {
       method: 'POST',

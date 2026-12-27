@@ -13,8 +13,6 @@ import shutil
 import time
 from pathlib import Path
 
-import cv2
-
 from config import CAMERA, TRAINING
 
 DEFAULT_CAPTURE_COUNT = 50
@@ -46,6 +44,8 @@ class PreviewStreamer:
         self.picam2.start()
 
     def frame_bytes(self):
+        import cv2
+
         f = self.picam2.capture_array()
         ok, buf = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
         return bytes(buf) if ok else None
@@ -81,6 +81,7 @@ def capture_faces(
     If `name` is None, frames are staged in `_pending/` so the user can name
     the person after capturing. Calls `progress_cb(captured)` live.
     """
+    import cv2
     from picamera2 import Picamera2
 
     from models import largest_face

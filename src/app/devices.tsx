@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, type Href } from 'expo-router';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,6 +17,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 
 import { api, facePreviewWsUrl, type Device, type FaceProfile } from '@/lib/api';
 import { getAccessToken } from '@/lib/auth';
+import { saveDeviceSecret } from '@/lib/device-secrets';
 
 const GUIDANCE = ['Look straight', 'Turn left', 'Turn right', 'Look up', 'Look down'];
 const TARGET_FACE_COUNT = 50;
@@ -126,6 +127,7 @@ export default function DevicesScreen() {
     setSaving(true);
     try {
       await api.registerDevice(deviceId.trim(), secret.trim(), name.trim());
+      saveDeviceSecret(deviceId.trim(), secret.trim());
       setDeviceId('');
       setSecret('');
       setName('');
@@ -407,6 +409,15 @@ export default function DevicesScreen() {
         <Text style={styles.subtitle}>
           Bind your Raspberry Pi security device to this account.
         </Text>
+
+        <Pressable
+          style={[styles.dashboardButton, { marginTop: 0, marginBottom: 18 }]}
+          onPress={() => router.push('/device-ble' as Href)}
+        >
+          <Text style={styles.dashboardButtonText}>
+            Bluetooth Setup &amp; Offline Control (BLE)
+          </Text>
+        </Pressable>
 
         <View style={styles.faceNoteCard}>
           <Text style={styles.faceNoteTitle}>Register a face</Text>

@@ -167,7 +167,7 @@ def device_event(
     """Device reports an intrusion / voice SOS / status change."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
-    out = insert_event(db, payload)
+    out = insert_event(db, payload, user_id=device.get("owner_user_id"))
     push.notify_event(
         db,
         event_id=out.id,
@@ -196,11 +196,14 @@ def device_config(db: Session = Depends(get_db)):
 @router.get(
     "/device/events/{event_id}",
     response_model=EventOut,
-    dependencies=[Depends(require_device)],
 )
-def device_get_event(event_id: int, db: Session = Depends(get_db)):
+def device_get_event(
+    event_id: int,
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
     """Pi checks whether an alert event was acknowledged in the app ('I'm safe')."""
-    out = get_event_record(db, event_id)
+    out = get_event_record(db, event_id, user_id=device.get("owner_user_id"))
     if out is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return out
@@ -209,11 +212,14 @@ def device_get_event(event_id: int, db: Session = Depends(get_db)):
 @router.post(
     "/device/events/{event_id}/ack",
     response_model=EventOut,
-    dependencies=[Depends(require_device)],
 )
-def device_ack_event(event_id: int, db: Session = Depends(get_db)):
+def device_ack_event(
+    event_id: int,
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
     """Pi marks an event acknowledged after receiving an 'OK' SMS reply."""
-    out = ack_event_record(db, event_id)
+    out = ack_event_record(db, event_id, user_id=device.get("owner_user_id"))
     if out is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return out
@@ -222,19 +228,19 @@ def device_ack_event(event_id: int, db: Session = Depends(get_db)):
 @router.patch(
     "/device/events/{event_id}",
     response_model=EventOut,
-    dependencies=[Depends(require_device)],
 )
 @limiter.limit("60/minute")
 def device_update_event(
     request: Request,
     event_id: int,
     payload: EventUpdate,
+    device: dict = Depends(require_device),
     db: Session = Depends(get_db),
 ):
     """Device attaches a recorded video/snapshot or updated details to an existing event."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
-    updated = update_event(db, event_id, payload)
+    updated = update_event(db, event_id, payload, user_id=device.get("owner_user_id"))
     if updated is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return updated
@@ -329,7 +335,7 @@ def device_events_batch(
     """Flush a batch of buffered events (offline queue)."""
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
-    created = insert_events(db, payload.events)
+    created = insert_events(db, payload.events, user_id=device.get("owner_user_id"))
     for out in created:
         if out.type in ("Intrusion", "Voice SOS"):
             push.notify_event(

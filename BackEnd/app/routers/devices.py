@@ -87,6 +87,7 @@ def delete_device(
     user: dict = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Unbind a device from the user account while preserving all historical events."""
     device = (
         db.query(Device)
         .filter(
@@ -102,3 +103,27 @@ def delete_device(
     db.delete(device)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{device_id}/transfer")
+def transfer_device(
+    device_id: str,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Release device binding for ownership transfer without deleting event history."""
+    device = (
+        db.query(Device)
+        .filter(
+            Device.device_id == device_id,
+            Device.owner_user_id == user["user_id"],
+        )
+        .first()
+    )
+    if device is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
+        )
+    db.delete(device)
+    db.commit()
+    return {"transferred": True, "device_id": device_id}

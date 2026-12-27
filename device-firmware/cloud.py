@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from backend_client import BackendClient
-from device_identity import load_identity
+from device_identity import load_identity, mark_paired
 from offline_queue import OfflineQueue
 
 CONFIG_CACHE_PATH = Path(__file__).resolve().parent / ".synced_config.json"
@@ -513,11 +513,30 @@ class CloudSync:
                     self._firmware.door_open if self._firmware is not None else None
                 )
                 ok, body = self.client.heartbeat(self.firmware, door_open=door_open)
-                if ok and self._firmware is not None:
-                    self._apply_mode(body)
+                if ok:
+                    mark_paired(True)
+                    if self._firmware is not None:
+                        self._apply_mode(body)
             except Exception as e:
                 print("[cloud] heartbeat error:", e)
             self._stop.wait(self.heartbeat_interval)
+
+    def reload_after_reset(self, new_identity):
+        """Point CloudSync at a freshly provisioned identity after factory reset."""
+        self.client = BackendClient.from_identity(
+            new_identity, base_url=self.client.base_url
+        )
+        self.queue.client = self.client
+        self.contacts = list(self._cli_contacts)
+        self.settings = {
+            "intrusion_alerts": True,
+            "voice_sos_alerts": True,
+            "device_sounds": True,
+            "snapshot_alerts": True,
+            "acknowledgment_seconds": 30,
+        }
+        if self._firmware is not None:
+            self._firmware.buzzer_enabled = True
 
     def _apply_mode(self, body):
         try:

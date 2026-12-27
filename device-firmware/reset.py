@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """Reset (wipe) the device for ownership transfer.
 
-Deletes the device identity, face data, trained face model, offline queue, and
-snapshots so the device can be handed to a new owner (privacy). Shared models
-(the YOLO person detector and Haar cascade) are preserved. Re-provision
-afterward with device_identity.py and re-run setup.
+Deletes local device identity, face data, trained face model, offline queue,
+synced contacts/settings cache, and snapshots so the device can be handed to a
+new owner without exposing previous owner data — while preserving the previous
+owner's historical events in their cloud account.
 """
 
 import shutil
 from pathlib import Path
+
+from device_identity import provision
 
 HERE = Path(__file__).resolve().parent
 
 TO_WIPE = [
     HERE / ".device_identity.json",
     HERE / ".firmware_version",
+    HERE / ".synced_config.json",
     HERE / "offline_queue.db",
     HERE / "offline_queue.db-wal",
     HERE / "offline_queue.db-shm",
@@ -44,6 +47,12 @@ def wipe():
         except Exception:
             pass
     return removed
+
+
+def reset_for_transfer(name: str = "") -> dict:
+    """Wipe local owner data and provision a fresh unpaired device identity."""
+    wipe()
+    return provision(name=name)
 
 
 if __name__ == "__main__":

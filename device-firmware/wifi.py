@@ -68,3 +68,25 @@ def is_associated():
     Pi is NOT associated at all (saved network gone / moved homes).
     """
     return current_ssid() is not None
+
+
+def get_lan_ip(iface="wlan0"):
+    """Return the device's current IPv4 address on `iface`, or None."""
+    try:
+        out = subprocess.run(
+            ["ip", "-4", "-o", "addr", "show", iface],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        for part in out.split():
+            if "/" in part and "." in part:
+                return part.split("/", 1)[0]
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
+        for token in out.split():
+            if "." in token and not token.startswith("127."):
+                return token
+    except Exception:
+        pass
+    return None

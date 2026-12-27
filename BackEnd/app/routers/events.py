@@ -41,11 +41,14 @@ def _to_out(event: BroadcastEvent) -> EventOut:
     )
 
 
-def insert_events(db: Session, payloads: list[EventCreate]) -> list[EventOut]:
+def insert_events(
+    db: Session, payloads: list[EventCreate], user_id: int | None = None
+) -> list[EventOut]:
+    target_uid = user_id if user_id is not None else get_service_user_id(db)
     events = []
     for payload in payloads:
         event = BroadcastEvent(
-            user_id=get_service_user_id(db),
+            user_id=target_uid,
             server_name="RentSecure API",
             event_type=payload.type,
             title=payload.title,
@@ -62,16 +65,27 @@ def insert_events(db: Session, payloads: list[EventCreate]) -> list[EventOut]:
     return [_to_out(event) for event in events]
 
 
-def insert_event(db: Session, payload: EventCreate) -> EventOut:
-    return insert_events(db, [payload])[0]
+def insert_event(
+    db: Session, payload: EventCreate, user_id: int | None = None
+) -> EventOut:
+    return insert_events(db, [payload], user_id=user_id)[0]
 
 
-def update_event(db: Session, event_id: int, payload: EventUpdate) -> EventOut | None:
+def _allowed_user_ids(db: Session, user_id: int | None) -> list[int]:
+    svc = get_service_user_id(db)
+    if user_id is None or user_id == svc:
+        return [svc]
+    return [user_id, svc]
+
+
+def update_event(
+    db: Session, event_id: int, payload: EventUpdate, user_id: int | None = None
+) -> EventOut | None:
     event = (
         db.query(BroadcastEvent)
         .filter(
             BroadcastEvent.event_id == event_id,
-            BroadcastEvent.user_id == get_service_user_id(db),
+            BroadcastEvent.user_id.in_(_allowed_user_ids(db, user_id)),
         )
         .first()
     )
@@ -88,12 +102,14 @@ def update_event(db: Session, event_id: int, payload: EventUpdate) -> EventOut |
     return _to_out(event)
 
 
-def ack_event_record(db: Session, event_id: int) -> EventOut | None:
+def ack_event_record(
+    db: Session, event_id: int, user_id: int | None = None
+) -> EventOut | None:
     event = (
         db.query(BroadcastEvent)
         .filter(
             BroadcastEvent.event_id == event_id,
-            BroadcastEvent.user_id == get_service_user_id(db),
+            BroadcastEvent.user_id.in_(_allowed_user_ids(db, user_id)),
         )
         .first()
     )
@@ -106,26 +122,29 @@ def ack_event_record(db: Session, event_id: int) -> EventOut | None:
     return _to_out(event)
 
 
-def get_event_record(db: Session, event_id: int) -> EventOut | None:
+def get_event_record(
+    db: Session, event_id: int, user_id: int | None = None
+) -> EventOut | None:
     event = (
         db.query(BroadcastEvent)
         .filter(
             BroadcastEvent.event_id == event_id,
-            BroadcastEvent.user_id == get_service_user_id(db),
+            BroadcastEvent.user_id.in_(_allowed_user_ids(db, user_id)),
         )
         .first()
     )
     return _to_out(event) if event is not None else None
 
 
-@router.get("", response_model=list[EventOut], dependencies=[Depends(auth.get_current_user)])
+@router.get("", response_model=list[EventOut])
 def list_events(
     type: EventType | None = None,
     limit: int = Query(default=200, ge=1, le=1000),
+    user: dict = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
     query = db.query(BroadcastEvent).filter(
-        BroadcastEvent.user_id == get_service_user_id(db)
+        BroadcastEvent.user_id == user["user_id"]
     )
     if type:
         query = query.filter(BroadcastEvent.event_type == type)
@@ -137,36 +156,69 @@ def list_events(
     "",
     response_model=EventOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(auth.get_current_user)],
 )
-def create_event(payload: EventCreate, db: Session = Depends(get_db)):
-    return insert_event(db, payload)
+def create_event(
+    payload: EventCreate,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    return insert_event(db, payload, user_id=user["user_id"])
 
 
-@router.get("/{event_id}", response_model=EventOut, dependencies=[Depends(auth.get_current_user)])
-def get_event(event_id: int, db: Session = Depends(get_db)):
-    out = get_event_record(db, event_id)
-    if out is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    return out
-
-
-@router.post("/{event_id}/ack", response_model=EventOut, dependencies=[Depends(auth.get_current_user)])
-def acknowledge_event(event_id: int, db: Session = Depends(get_db)):
-    """Mark an event acknowledged ('I'm safe') to halt SMS escalation."""
-    out = ack_event_record(db, event_id)
-    if out is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    return out
-
-
-@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(auth.get_current_user)])
-def delete_event(event_id: int, db: Session = Depends(get_db)):
+@router.get("/{event_id}", response_model=EventOut)
+def get_event(
+    event_id: int,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
     event = (
         db.query(BroadcastEvent)
         .filter(
             BroadcastEvent.event_id == event_id,
-            BroadcastEvent.user_id == get_service_user_id(db),
+            BroadcastEvent.user_id == user["user_id"],
+        )
+        .first()
+    )
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return _to_out(event)
+
+
+@router.post("/{event_id}/ack", response_model=EventOut)
+def acknowledge_event(
+    event_id: int,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mark an event acknowledged ('I'm safe') to halt SMS escalation."""
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == user["user_id"],
+        )
+        .first()
+    )
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if not event.acknowledged_at:
+        event.acknowledged_at = utc_now()
+        db.commit()
+        db.refresh(event)
+    return _to_out(event)
+
+
+@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_event(
+    event_id: int,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = (
+        db.query(BroadcastEvent)
+        .filter(
+            BroadcastEvent.event_id == event_id,
+            BroadcastEvent.user_id == user["user_id"],
         )
         .first()
     )
@@ -177,10 +229,13 @@ def delete_event(event_id: int, db: Session = Depends(get_db)):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(auth.get_current_user)])
-def clear_events(db: Session = Depends(get_db)):
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+def clear_events(
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
     db.query(BroadcastEvent).filter(
-        BroadcastEvent.user_id == get_service_user_id(db)
+        BroadcastEvent.user_id == user["user_id"]
     ).delete()
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -196,10 +251,10 @@ async def events_ws(websocket: WebSocket, token: str = Query(default="")):
         if user is None:
             await websocket.close(code=1008)
             return
-        svc_uid = get_service_user_id(db)
+        uid = user["user_id"]
         latest = (
             db.query(BroadcastEvent.event_id)
-            .filter(BroadcastEvent.user_id == svc_uid)
+            .filter(BroadcastEvent.user_id == uid)
             .order_by(BroadcastEvent.event_id.desc())
             .first()
         )
@@ -220,7 +275,7 @@ async def events_ws(websocket: WebSocket, token: str = Query(default="")):
                 rows = (
                     db.query(BroadcastEvent)
                     .filter(
-                        BroadcastEvent.user_id == svc_uid,
+                        BroadcastEvent.user_id == uid,
                         BroadcastEvent.event_id > last_id,
                     )
                     .order_by(BroadcastEvent.event_id.asc())

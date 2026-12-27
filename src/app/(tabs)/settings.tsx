@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   Alert,
@@ -307,6 +307,28 @@ export default function SettingsScreen() {
           <Text style={styles.settingTitle}>Devices</Text>
           <Text style={styles.description}>
             Register, pair (QR), and manage your device.
+          </Text>
+        </View>
+
+        <Text style={styles.chevron}>›</Text>
+      </Pressable>
+
+      <Pressable
+        style={({ pressed }) => [
+          styles.actionCard,
+          pressed && styles.pressedCard,
+        ]}
+        onPress={() => router.push('/device-ble' as Href)}
+        accessibilityRole="button"
+      >
+        <View style={styles.actionIcon}>
+          <Text style={styles.actionEmoji}>ᛒ</Text>
+        </View>
+
+        <View style={styles.actionText}>
+          <Text style={styles.settingTitle}>Bluetooth Control &amp; Wi-Fi Setup</Text>
+          <Text style={styles.description}>
+            Pair via Bluetooth, set Wi-Fi, toggle offline mode, or transfer ownership.
           </Text>
         </View>
 

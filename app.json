@@ -37,7 +37,15 @@
       "expo-image",
       "expo-notifications",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": ["central"],
+          "bluetoothAlwaysPermission": "Allow RentSecure to connect to your security device via Bluetooth."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

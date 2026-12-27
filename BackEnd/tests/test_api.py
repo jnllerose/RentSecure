@@ -749,3 +749,55 @@ def test_device_config_sync_ack_and_push_dispatch(client, device_headers, monkey
         json={"token": "ExponentPushToken[test-token-12345]", "platform": "android"},
     )
     assert del_tok.status_code == 204
+
+
+def test_ownership_transfer_preserves_previous_owner_history(client, device_headers):
+    # Owner A receives an intrusion event from their device
+    ev_a = client.post(
+        "/api/device/events",
+        json={"type": "Intrusion", "title": "Owner A intrusion", "details": "Door"},
+        headers=device_headers,
+    )
+    assert ev_a.status_code == 201
+
+    # Owner A transfers the device
+    tr = client.post(f"/api/devices/{device_headers['X-Device-Id']}/transfer")
+    assert tr.status_code == 200
+    assert tr.json()["transferred"] is True
+
+    # Owner A still keeps their full historical event log
+    hist_a = client.get("/api/events").json()
+    assert len(hist_a) == 1
+    assert hist_a[0]["title"] == "Owner A intrusion"
+
+    # Buyer B registers a new account and pairs the reset Pi
+    reg_b = client._client.post(
+        "/api/auth/register",
+        json={"full_name": "Buyer B", "phone": "09998887777", "password": "password123"},
+    )
+    assert reg_b.status_code == 201
+    headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+
+    pair_b = client._client.post(
+        "/api/devices",
+        headers=headers_b,
+        json={"device_id": "newdeviceid456", "secret": "buyer-secret-456", "name": "Buyer Pi"},
+    )
+    assert pair_b.status_code == 201
+
+    # Buyer B cannot see Owner A's private history
+    assert client._client.get("/api/events", headers=headers_b).json() == []
+
+    # New events on Buyer B's Pi go only to Buyer B
+    ev_b = client._client.post(
+        "/api/device/events",
+        json={"type": "Intrusion", "title": "Buyer B intrusion", "details": "Door"},
+        headers={"X-Device-Id": "newdeviceid456", "X-Device-Key": "buyer-secret-456"},
+    )
+    assert ev_b.status_code == 201
+    assert [e["title"] for e in client._client.get("/api/events", headers=headers_b).json()] == [
+        "Buyer B intrusion"
+    ]
+    assert [e["title"] for e in client.get("/api/events").json()] == [
+        "Owner A intrusion"
+    ]
