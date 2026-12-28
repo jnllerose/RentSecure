@@ -8,9 +8,11 @@
     "scheme": "rentsecure",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.rentsecure.app",
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.rentsecure.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -38,14 +40,23 @@
       "expo-notifications",
       "expo-status-bar",
       "expo-web-browser",
+      "expo-video",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow RentSecure to scan your device pairing QR code."
+        }
+      ],
       [
         "react-native-ble-plx",
         {
           "isBackgroundEnabled": false,
+          "neverForLocation": true,
           "modes": ["central"],
           "bluetoothAlwaysPermission": "Allow RentSecure to connect to your security device via Bluetooth."
         }
-      ]
+      ],
+      "./plugins/withCleartextTraffic"
     ],
     "experiments": {
       "typedRoutes": true,

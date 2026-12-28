@@ -45,9 +45,12 @@ yarn-error.*
 # TypeScript
 *.tsbuildinfo
 
-# Generated native folders
+# Generated native folders & APK builds
 /ios
 /android
+/builds
+*.apk
+*.aab
 __pycache__/
 *.py[cod]
 
