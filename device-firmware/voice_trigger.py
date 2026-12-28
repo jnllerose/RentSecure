@@ -157,10 +157,13 @@ class VoskTrigger:
                     continue
                 if self.rec.AcceptWaveform(pcm):
                     text = json.loads(self.rec.Result()).get("text", "")
+                    is_final = True
                 else:
                     text = json.loads(self.rec.PartialResult()).get("partial", "")
+                    is_final = False
                 hit = self._find(text)
-                if hit:
+                # Require final result for short 1-word "help" to avoid mid-word false triggers
+                if hit and (is_final or " " in hit or len(hit) >= 7):
                     now = time.monotonic()
                     if now - self._last >= self.cooldown:
                         self._last = now
@@ -213,6 +216,7 @@ class WhisperTrigger:
     def transcribe(self, audio_16k_float32):
         """Transcribe 16 kHz mono float32 audio in [-1, 1]. Returns (hit_phrase, text)."""
         if self.backend == "faster-whisper":
+            prompt = ", ".join(self.phrases)
             segments, _ = self.model.transcribe(
                 audio_16k_float32,
                 language="en",
@@ -220,6 +224,9 @@ class WhisperTrigger:
                 best_of=1,
                 vad_filter=False,
                 without_timestamps=True,
+                condition_on_previous_text=False,
+                no_speech_threshold=0.6,
+                initial_prompt=prompt,
             )
             text = " ".join(s.text for s in segments).strip().lower()
         else:
@@ -270,6 +277,11 @@ class WhisperTrigger:
                 continue
             if rms < self.rms_gate:
                 print("  [quiet rms=%.0f] skipped" % rms)
+                continue
+            # Reject single brief impulse noises (door slam / knock) with <8% active frames
+            active_ratio = float(np.mean(np.abs(audio) > 0.03))
+            if active_ratio < 0.08:
+                print("  [impulse rms=%.0f ratio=%.2f] skipped" % (rms, active_ratio))
                 continue
             t0 = time.monotonic()
             hit, text = self.transcribe(audio)

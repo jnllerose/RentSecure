@@ -9,6 +9,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from . import auth as auth_mod
 from . import config
 from .database import get_db, init_db
 from .limiter import limiter
@@ -82,7 +83,7 @@ def health(db: Session = Depends(get_db)):
     return body
 
 
-@app.get("/metrics", tags=["meta"])
+@app.get("/metrics", tags=["meta"], dependencies=[Depends(auth_mod.get_current_user)])
 def metrics(db: Session = Depends(get_db)):
     return {
         "users": db.query(User).count(),

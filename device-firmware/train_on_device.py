@@ -18,7 +18,7 @@ import numpy as np
 from backend_client import BackendClient
 from config import MODELS, TRAINING
 from device_identity import load_identity
-from models import largest_face
+from models import largest_face, normalize_gray_clahe
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
@@ -34,7 +34,7 @@ def _report(status, count=None):
         pass
 
 
-def collect_faces(max_images):
+def collect_faces(max_per_person=60):
     face_dir = Path(TRAINING["face_dir"])
     if not face_dir.is_dir():
         raise ValueError("No face images yet. Capture some first.")
@@ -45,17 +45,17 @@ def collect_faces(max_images):
     label_id = 0
     skipped = 0
 
-    person_dirs = sorted(p for p in face_dir.iterdir() if p.is_dir())
+    person_dirs = sorted(
+        p for p in face_dir.iterdir() if p.is_dir() and not p.name.startswith("_")
+    )
     for person_dir in person_dirs:
-        if len(samples) >= max_images:
-            break
         name = person_dir.name
         images = sorted(p for p in person_dir.rglob("*") if p.suffix.lower() in IMAGE_EXTS)
         if not images:
             continue
-        labels[label_id] = name
+        kept = 0
         for img_path in images:
-            if len(samples) >= max_images:
+            if kept >= max_per_person:
                 break
             bgr = cv2.imread(str(img_path))
             if bgr is None:
@@ -71,24 +71,27 @@ def collect_faces(max_images):
                 skipped += 1
                 continue
             gray = cv2.resize(raw_gray, (size, size), interpolation=cv2.INTER_AREA)
-            gray = cv2.equalizeHist(gray)
+            gray = normalize_gray_clahe(gray)
             samples.append((label_id, name, gray))
             samples.append((label_id, name, cv2.flip(gray, 1)))
-        label_id += 1
+            kept += 1
+        if kept > 0:
+            labels[label_id] = name
+            label_id += 1
 
     if not samples:
         raise ValueError("No usable face images found (%d skipped)." % skipped)
     return samples, labels, skipped
 
 
-def train(max_images=150):
-    """Train LBPH on-device. Returns (ok, message, image_count)."""
+def train(max_per_person=60):
+    """Train LBPH on-device using CLAHE + horizontal flip. Returns (ok, message, image_count)."""
     if not hasattr(cv2, "face") or not hasattr(cv2.face, "LBPHFaceRecognizer_create"):
         raise RuntimeError(
             "cv2.face (LBPH) missing. Install python3-opencv / opencv-contrib-python."
         )
 
-    samples, labels, skipped = collect_faces(max_images)
+    samples, labels, skipped = collect_faces(max_per_person)
     faces = [s[2] for s in samples]
     y = np.array([s[0] for s in samples], dtype=np.int32)
 
@@ -110,7 +113,7 @@ def train(max_images=150):
 
 def main():
     ap = argparse.ArgumentParser(description="Train the face model on-device")
-    ap.add_argument("--max-images", type=int, default=150)
+    ap.add_argument("--max-images", type=int, default=60, help="max raw images per person")
     ap.add_argument("--no-report", action="store_true", help="skip backend status reporting")
     args = ap.parse_args()
 

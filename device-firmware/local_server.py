@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Local LAN HTTP + WebSocket server (port 8081) for offline face registration & status.
 
-Triggered on-demand (or running alongside run.py) so the mobile app on the
-same Wi-Fi LAN can stream live 15+ FPS camera preview and register/train faces
-even when internet/AWS is unreachable.
+Protected by a short-lived random session token issued over authenticated BLE
+(`start_lan_preview`) so other devices on a shared boarding-house Wi-Fi cannot
+access the camera stream or modify enrolled faces.
 """
 
 import asyncio
 import base64
+import hmac
+import secrets
 import threading
 import time
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 
@@ -28,6 +30,9 @@ class LocalLanServer:
         self.port = port
         self._thread = None
         self._server = None
+        self._token_lock = threading.Lock()
+        self._lan_token = None
+        self._lan_token_exp = 0.0
         self._preview_lock = threading.Lock()
         self._preview_clients = 0
         self._latest_b64 = None
@@ -40,6 +45,29 @@ class LocalLanServer:
         self._capture_thread = None
         self._preview_thread = None
         self.app = self._build_app()
+
+    def issue_lan_token(self, ttl_sec: float = 900.0) -> str:
+        """Mint a short-lived LAN session token (returned only over authenticated BLE)."""
+        tok = secrets.token_urlsafe(24)
+        with self._token_lock:
+            self._lan_token = tok
+            self._lan_token_exp = time.monotonic() + ttl_sec
+        return tok
+
+    def revoke_lan_token(self) -> None:
+        with self._token_lock:
+            self._lan_token = None
+            self._lan_token_exp = 0.0
+
+    def verify_lan_token(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self._token_lock:
+            active = self._lan_token
+            exp = self._lan_token_exp
+        if not active or time.monotonic() > exp:
+            return False
+        return hmac.compare_digest(token, active)
 
     def _set_voice_paused(self, paused: bool) -> None:
         if self.firmware is None or self.firmware.voice is None:
@@ -93,6 +121,7 @@ class LocalLanServer:
 
     def stop_preview(self) -> None:
         self._capture_cancel.set()
+        self.revoke_lan_token()
         with self._preview_lock:
             self._preview_clients = 0
 
@@ -122,7 +151,14 @@ class LocalLanServer:
     def _build_app(self) -> FastAPI:
         app = FastAPI(title="RentSecure Local LAN Server")
 
-        @app.get("/api/status")
+        def require_lan_token(
+            token: str | None = Query(default=None),
+            x_lan_token: str | None = Header(default=None),
+        ) -> None:
+            if not self.verify_lan_token(token or x_lan_token):
+                raise HTTPException(status_code=401, detail="Invalid or expired LAN session token")
+
+        @app.get("/api/status", dependencies=[Depends(require_lan_token)])
         def status():
             from face_capture import list_registered_faces
 
@@ -137,13 +173,13 @@ class LocalLanServer:
                 "registered_faces": list_registered_faces(),
             }
 
-        @app.get("/api/face/list")
+        @app.get("/api/face/list", dependencies=[Depends(require_lan_token)])
         def face_list():
             from face_capture import list_registered_faces
 
             return {"registered_faces": list_registered_faces()}
 
-        @app.post("/api/face/start")
+        @app.post("/api/face/start", dependencies=[Depends(require_lan_token)])
         def face_start():
             with self._state_lock:
                 if self._capture_thread is not None and self._capture_thread.is_alive():
@@ -196,7 +232,7 @@ class LocalLanServer:
             self._capture_thread.start()
             return {"status": "capturing"}
 
-        @app.post("/api/face/confirm")
+        @app.post("/api/face/confirm", dependencies=[Depends(require_lan_token)])
         def face_confirm(payload: NameBody):
             clean = payload.name.strip()
             if not clean:
@@ -226,7 +262,7 @@ class LocalLanServer:
                 "registered_faces": faces or [],
             }
 
-        @app.post("/api/face/cancel")
+        @app.post("/api/face/cancel", dependencies=[Depends(require_lan_token)])
         def face_cancel():
             self._capture_cancel.set()
             with self._state_lock:
@@ -234,7 +270,7 @@ class LocalLanServer:
                 self._face_count = 0
             return {"status": "idle"}
 
-        @app.delete("/api/face/{face_name}")
+        @app.delete("/api/face/{face_name}", dependencies=[Depends(require_lan_token)])
         def face_delete(face_name: str):
             from face_capture import delete_registered_face
 
@@ -254,7 +290,10 @@ class LocalLanServer:
             return {"registered_faces": faces}
 
         @app.websocket("/ws/face-preview")
-        async def ws_preview(websocket: WebSocket):
+        async def ws_preview(websocket: WebSocket, token: str = Query(default="")):
+            if not self.verify_lan_token(token):
+                await websocket.close(code=1008)
+                return
             await websocket.accept()
             with self._preview_lock:
                 self._preview_clients += 1
@@ -262,6 +301,9 @@ class LocalLanServer:
             last_seq = -1
             try:
                 while True:
+                    if not self.verify_lan_token(token):
+                        await websocket.close(code=1008)
+                        break
                     with self._preview_lock:
                         seq = self._latest_seq
                         b64 = self._latest_b64

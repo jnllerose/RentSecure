@@ -201,6 +201,8 @@ class BleCommandHandler:
         from reset import reset_for_transfer
 
         if cmd == "claim":
+            if ident.get("paired", False):
+                return {"ok": False, "id": req_id, "cmd": cmd, "error": "already_paired"}
             secret = str(req.get("secret") or "")
             if not hmac.compare_digest(secret, ident["secret"]):
                 return {"ok": False, "id": req_id, "cmd": cmd, "error": "invalid_secret"}
@@ -251,8 +253,10 @@ class BleCommandHandler:
             return {"ok": True, "id": req_id, "cmd": cmd}
 
         if cmd == "start_lan_preview":
+            lan_token = None
             if self.local_server is not None:
                 self.local_server.ensure_started()
+                lan_token = self.local_server.issue_lan_token()
             lan_ip = wifi.get_lan_ip()
             if not lan_ip:
                 return {
@@ -261,6 +265,7 @@ class BleCommandHandler:
                     "cmd": cmd,
                     "error": "wifi_not_connected",
                 }
+            qs = f"?token={lan_token}" if lan_token else ""
             return {
                 "ok": True,
                 "id": req_id,
@@ -268,7 +273,8 @@ class BleCommandHandler:
                 "data": {
                     "lan_ip": lan_ip,
                     "port": self.local_port,
-                    "ws_url": f"ws://{lan_ip}:{self.local_port}/ws/face-preview",
+                    "lan_token": lan_token,
+                    "ws_url": f"ws://{lan_ip}:{self.local_port}/ws/face-preview{qs}",
                     "http_url": f"http://{lan_ip}:{self.local_port}",
                 },
             }

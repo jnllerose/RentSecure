@@ -60,6 +60,7 @@ export default function DeviceBleScreen() {
 
   // LAN offline face enrollment state
   const [lanUrl, setLanUrl] = useState<string | null>(null);
+  const [lanToken, setLanToken] = useState<string | null>(null);
   const [lanPhase, setLanPhase] = useState<
     'idle' | 'preview' | 'collecting' | 'naming' | 'training'
   >('idle');
@@ -129,6 +130,12 @@ export default function DeviceBleScreen() {
   async function disconnect() {
     setLanPhase('idle');
     setLanPreview(null);
+    setLanToken(null);
+    if (sessionRef.current && status) {
+      try {
+        await sessionRef.current.sendCommand('stop_lan_preview', {}, status.device_id);
+      } catch {}
+    }
     await sessionRef.current?.disconnect();
     sessionRef.current = null;
     setConnectedName(null);
@@ -249,9 +256,11 @@ export default function DeviceBleScreen() {
     );
   }
 
-  const refreshLanFaces = useCallback(async (httpBase: string) => {
+  const refreshLanFaces = useCallback(async (httpBase: string, token: string | null) => {
     try {
-      const res = await fetch(`${httpBase}/api/status`);
+      const res = await fetch(`${httpBase}/api/status`, {
+        headers: token ? { 'X-Lan-Token': token } : undefined,
+      });
       if (!res.ok) return null;
       const body = (await res.json()) as {
         face_status: string;
@@ -268,20 +277,23 @@ export default function DeviceBleScreen() {
   async function openLanFacePreview() {
     await runBleAction('lan_preview', async (session, cur) => {
       const res = await session.sendCommand('start_lan_preview', {}, cur.device_id);
-      const data = (res.data ?? {}) as { http_url?: string };
+      const data = (res.data ?? {}) as { http_url?: string; lan_token?: string };
       if (!data.http_url) throw new Error('Pi is not connected to a Wi-Fi LAN yet.');
+      const tok = data.lan_token ?? null;
       setLanUrl(data.http_url);
+      setLanToken(tok);
       setLanPhase('preview');
       setLanPreview(null);
       setLanCount(0);
-      await refreshLanFaces(data.http_url);
+      await refreshLanFaces(data.http_url, tok);
     });
   }
 
   useEffect(() => {
     if (!lanUrl || (lanPhase !== 'preview' && lanPhase !== 'collecting')) return;
     let active = true;
-    const wsUrl = lanUrl.replace(/^http:/i, 'ws:') + '/ws/face-preview';
+    const qs = lanToken ? `?token=${encodeURIComponent(lanToken)}` : '';
+    const wsUrl = lanUrl.replace(/^http:/i, 'ws:') + `/ws/face-preview${qs}`;
     let ws: WebSocket | null = null;
     try {
       ws = new WebSocket(wsUrl);
@@ -299,7 +311,7 @@ export default function DeviceBleScreen() {
         ws?.close();
       } catch {}
     };
-  }, [lanUrl, lanPhase]);
+  }, [lanUrl, lanToken, lanPhase]);
 
   useEffect(() => {
     if (!lanUrl || lanPhase !== 'collecting') return;
@@ -308,7 +320,7 @@ export default function DeviceBleScreen() {
     const timer = setInterval(async () => {
       setLanGuidance(GUIDANCE[Math.floor(i / 2) % GUIDANCE.length]);
       i++;
-      const st = await refreshLanFaces(lanUrl);
+      const st = await refreshLanFaces(lanUrl, lanToken);
       if (!active || !st) return;
       setLanCount(st.face_image_count ?? 0);
       if (st.face_status === 'collected') {
@@ -324,12 +336,15 @@ export default function DeviceBleScreen() {
       active = false;
       clearInterval(timer);
     };
-  }, [lanUrl, lanPhase, refreshLanFaces]);
+  }, [lanUrl, lanToken, lanPhase, refreshLanFaces]);
 
   async function startLanCapture() {
     if (!lanUrl) return;
     try {
-      await fetch(`${lanUrl}/api/face/start`, { method: 'POST' });
+      await fetch(`${lanUrl}/api/face/start`, {
+        method: 'POST',
+        headers: lanToken ? { 'X-Lan-Token': lanToken } : undefined,
+      });
       setLanCount(0);
       setLanPhase('collecting');
       setLanGuidance(GUIDANCE[0]);
@@ -347,7 +362,10 @@ export default function DeviceBleScreen() {
     try {
       const res = await fetch(`${lanUrl}/api/face/confirm`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(lanToken ? { 'X-Lan-Token': lanToken } : {}),
+        },
         body: JSON.stringify({ name: lanFaceName.trim() }),
       });
       const data = (await res.json()) as {
@@ -373,9 +391,18 @@ export default function DeviceBleScreen() {
   async function cancelLanEnrollment() {
     if (lanUrl) {
       try {
-        await fetch(`${lanUrl}/api/face/cancel`, { method: 'POST' });
+        await fetch(`${lanUrl}/api/face/cancel`, {
+          method: 'POST',
+          headers: lanToken ? { 'X-Lan-Token': lanToken } : undefined,
+        });
       } catch {}
     }
+    if (sessionRef.current && status) {
+      try {
+        await sessionRef.current.sendCommand('stop_lan_preview', {}, status.device_id);
+      } catch {}
+    }
+    setLanToken(null);
     setLanPhase('idle');
     setLanPreview(null);
   }
@@ -385,6 +412,7 @@ export default function DeviceBleScreen() {
     try {
       const res = await fetch(`${lanUrl}/api/face/${encodeURIComponent(name)}`, {
         method: 'DELETE',
+        headers: lanToken ? { 'X-Lan-Token': lanToken } : undefined,
       });
       const data = (await res.json()) as { registered_faces?: FaceProfile[] };
       setLanFaces(data.registered_faces ?? []);

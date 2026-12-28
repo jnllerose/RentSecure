@@ -101,3 +101,24 @@ def test_ble_pairing_auth_and_factory_reset(tmp_path, monkeypatch):
     assert reset_res["data"]["paired"] is False
     assert reset_res["data"]["device_id"] != old_id
     assert fw.face is None
+
+
+def test_local_lan_server_requires_ble_session_token(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import local_server
+
+    srv = local_server.LocalLanServer()
+    client = TestClient(srv.app)
+
+    # Without BLE-issued token, LAN endpoints reject unauthorized boarding-house peers
+    assert client.get("/api/status").status_code == 401
+    assert client.post("/api/face/start").status_code == 401
+
+    tok = srv.issue_lan_token(ttl_sec=60.0)
+    ok = client.get("/api/status", headers={"X-Lan-Token": tok})
+    assert ok.status_code == 200
+    assert "registered_faces" in ok.json()
+
+    srv.revoke_lan_token()
+    assert client.get("/api/status", headers={"X-Lan-Token": tok}).status_code == 401

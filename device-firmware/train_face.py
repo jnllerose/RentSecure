@@ -56,10 +56,11 @@ def load_cv2():
     return cv2, np
 
 
-def detect_largest_face(cv2, cascade, bgr, min_size=(60, 60)):
+def detect_largest_face(cv2, cascade, bgr, min_size=(65, 65)):
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    eq = cv2.equalizeHist(gray)
-    faces = cascade.detectMultiScale(eq, scaleFactor=1.1, minNeighbors=5, minSize=min_size)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    eq = cv2.GaussianBlur(clahe.apply(gray), (3, 3), 0)
+    faces = cascade.detectMultiScale(eq, scaleFactor=1.1, minNeighbors=6, minSize=min_size)
     if len(faces) == 0:
         return None
     return max(faces, key=lambda f: f[2] * f[3])
@@ -80,8 +81,8 @@ def preprocess_face(cv2, bgr, box, size, margin_ratio=0.1):
         crop = bgr
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     gray = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA)
-    gray = cv2.equalizeHist(gray)
-    return gray
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    return cv2.GaussianBlur(clahe.apply(gray), (3, 3), 0)
 
 
 def _find_haar_cascade(cv2):

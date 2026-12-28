@@ -274,12 +274,60 @@ class Firmware:
         self._set_led("green", True)
 
     # ------------------------------------------------------------ verification
-    def _verify(self, max_frames: int = 20):
-        """Simultaneous thermal + multi-frame YOLO + face verification.
+    def _thermal_gate(self, max_wait: float) -> tuple[bool, int]:
+        """Stage 1 (privacy-preserving): confirm human heat BEFORE opening camera.
 
-        Checks thermal, YOLO person, and LBPH face together on every following
-        frame during `self.verify_window` (up to `max_frames`), instead of
-        gating on thermal alone before opening the camera.
+        Polls AMG8833 at ~4 Hz for up to `max_wait` seconds. Counts cumulative
+        hot readings (so brief movement doesn't wipe progress). Triggers once
+        `thermal_hits >= 2` (~0.5 s when a person is present).
+        """
+        if self.thermal_bus is None or self.thermal_addr is None:
+            return True, 0  # no sensor attached -> fall through to camera
+        from test_thermal import read_pixels
+
+        deadline = time.monotonic() + max_wait
+        hits = 0
+        sample_idx = 0
+        while time.monotonic() < deadline and self.state == State.VERIFYING:
+            t0 = time.monotonic()
+            sample_idx += 1
+            try:
+                pixels = read_pixels(self.thermal_bus, self.thermal_addr)
+                ambient = float(np.median(pixels))
+                max_t = float(max(pixels))
+                hot = sum(
+                    1
+                    for t in pixels
+                    if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
+                )
+                strong_close = (
+                    hot >= 2
+                    and max_t >= (ambient + THERMAL["hot_delta_c"] + 1.0)
+                    and max_t > 26.5
+                )
+                is_hot = hot >= THERMAL["hot_min_pixels"] or strong_close
+                if is_hot:
+                    hits += 1
+                self._log(
+                    "thermal %d: amb=%.1fC max=%.1fC hot=%d/%d hits=%d/2"
+                    % (sample_idx, ambient, max_t, hot, THERMAL["hot_min_pixels"], hits)
+                )
+                if hits >= 2:
+                    return True, hits
+            except Exception as e:
+                self._log("thermal read error: %s" % e)
+            elapsed = time.monotonic() - t0
+            if elapsed < 0.25:
+                time.sleep(0.25 - elapsed)
+        return False, hits
+
+    def _verify(self, max_frames: int = 15):
+        """Heat-first privacy-preserving verification: Thermal -> Camera (YOLO + LBPH).
+
+        Stage 1 polls AMG8833 while OV5647 stays OFF. Only if sustained human
+        heat is detected does Stage 2 open the camera, pause Voice SOS for full
+        Pi 4B CPU headroom, flush stale frames, and verify person + registered
+        face across multiple frames.
 
         Returns (person_confirmed, owner_confirmed, owner_name, best_frame, summary).
         """
@@ -287,8 +335,21 @@ class Firmware:
         if self.person is None and not thermal_avail:
             return True, False, None, None, "sensors disabled"
 
-        from test_thermal import read_pixels
+        # Stage 1: Thermal heat gate (camera remains OFF)
+        thermal_wait = min(4.0, max(2.0, self.verify_window * 0.5))
+        thermal_ok, thermal_hits = self._thermal_gate(thermal_wait)
+        if self.state != State.VERIFYING:
+            return False, False, None, None, "aborted"
+        if not thermal_ok:
+            return (
+                False,
+                False,
+                None,
+                None,
+                f"no heat detected (thermal_hits={thermal_hits})",
+            )
 
+        # Stage 2: Heat confirmed -> pause Voice SOS and open camera for YOLO + LBPH
         if self.voice is not None and hasattr(self.voice, "pause"):
             self.voice.pause()
 
@@ -314,9 +375,9 @@ class Firmware:
                 picam2 = None
 
         try:
-            deadline = time.monotonic() + self.verify_window
+            cam_window = max(4.0, self.verify_window - 2.0)
+            deadline = time.monotonic() + cam_window
             frames_checked = 0
-            thermal_hits = 0
             person_hits = 0
             face_frames = 0
             owner_hits = 0
@@ -338,31 +399,6 @@ class Firmware:
                 t0 = time.monotonic()
                 frames_checked += 1
 
-                # 1) Thermal check on this step
-                therm_msg = "n/a"
-                if thermal_avail:
-                    try:
-                        pixels = read_pixels(self.thermal_bus, self.thermal_addr)
-                        ambient = float(np.median(pixels))
-                        max_t = float(max(pixels))
-                        hot = sum(
-                            1
-                            for t in pixels
-                            if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
-                        )
-                        if hot >= THERMAL["hot_min_pixels"]:
-                            thermal_hits += 1
-                        therm_msg = "amb=%.1fC max=%.1fC hot=%d/%d(%d)" % (
-                            ambient,
-                            max_t,
-                            hot,
-                            THERMAL["hot_min_pixels"],
-                            thermal_hits,
-                        )
-                    except Exception as e:
-                        therm_msg = "err(%s)" % e
-
-                # 2) Camera + YOLO + Face check on this step
                 bgr = picam2.capture_array() if picam2 is not None else None
                 dets = []
                 has_person = False
@@ -397,8 +433,8 @@ class Firmware:
                     face_msg = "no_model"
 
                 self._log(
-                    "verify %d/%d: thermal=[%s] person=%s face=%s"
-                    % (frames_checked, max_frames, therm_msg, "YES" if has_person else "NO", face_msg)
+                    "verify %d/%d: person=%s face=%s"
+                    % (frames_checked, max_frames, "YES" if has_person else "NO", face_msg)
                 )
 
                 if owner_hits >= 2:
@@ -410,21 +446,20 @@ class Firmware:
                     return True, True, best_owner_name, chosen, summary
 
                 elapsed = time.monotonic() - t0
-                if elapsed < 0.35:
-                    time.sleep(0.35 - elapsed)
+                if elapsed < 0.28:
+                    time.sleep(0.28 - elapsed)
 
             if self.state != State.VERIFYING:
                 return False, False, None, None, "aborted"
 
             chosen_frame = best_face_frame if best_face_frame is not None else best_frame
-            thermal_ok = (not thermal_avail) or (thermal_hits >= 2)
             min_person_hits = 2 if (picam2 is not None and frames_checked >= 2) else 1
             person_ok = person_hits >= min_person_hits
 
-            if not thermal_ok or not person_ok:
+            if not person_ok:
                 summary = (
-                    f"no intrusion verified (thermal_hits={thermal_hits}/{frames_checked}, "
-                    f"person_hits={person_hits}/{frames_checked})"
+                    f"false alarm filtered: heat detected (hits={thermal_hits}), "
+                    f"no human verified ({person_hits}/{frames_checked} frames)"
                 )
                 return False, False, None, chosen_frame, summary
 
@@ -446,14 +481,16 @@ class Firmware:
             )
             return True, False, None, chosen_frame, summary
         finally:
-            if self.voice is not None and hasattr(self.voice, "resume"):
-                self.voice.resume()
             if picam2 is not None:
                 try:
                     picam2.stop()
                     picam2.close()
                 except Exception:
                     pass
+                # Brief power-rail settle gap before any GSM LTE TX burst
+                time.sleep(0.2)
+            if self.voice is not None and hasattr(self.voice, "resume"):
+                self.voice.resume()
 
     def _check_face(self, frame, face_rec=None, person_boxes=None):
         """Return (is_owner, name, distance, saw_face)."""
@@ -503,7 +540,6 @@ class Firmware:
     # -------------------------------------------------------------- voice SOS
     def _voice_loop(self) -> None:
         def on_sos(phrase):
-            self._emit_event("voice_sos", phrase)
             self._log("VOICE SOS: '%s'" % phrase)
             self._trigger_alarm(source="voice_sos", details="Heard wake phrase: %s" % phrase)
 

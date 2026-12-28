@@ -1,202 +1,154 @@
-# RentSecure — Final Wiring Guide (authoritative)
+# RentSecure — Final Wiring Guide (5 V 3 A UPS via GPIO Power Bus)
 
-This is the single, final reference for how the Raspberry Pi 4 Model B is wired to
-every RentSecure component. It corrects the two mistakes in your original wiring list
-(marked **🔴 CHANGED**) and documents every pin, color, safety protection, and open
-decision.
+This is the authoritative hardware wiring reference for the Raspberry Pi 4 Model B
+(2 GB) powered by an external **5 V, 3 A UPS** through the GPIO 5 V power pins
+(instead of the USB-C port).
 
-> **Rule of the Pi 4B:** every GPIO pin is **3.3 V logic and NOT 5 V tolerant**.
-> Never feed 5 V into a GPIO. Always double-check with a multimeter before powering.
+> **CRITICAL SAFETY RULES (GPIO 5 V Powering):**
+> 1. **Every GPIO data pin is 3.3 V logic and NOT 5 V tolerant.** Never feed 5 V into any GPIO data pin.
+> 2. **Powering via GPIO 5 V bypasses USB-C protection.** Verify UPS output reads **4.95 V – 5.15 V (strictly ≤ 5.25 V)** with a multimeter *before* connecting to the Pi.
+> 3. **NEVER plug a USB-C power adapter into the Pi while the GPIO 5 V UPS is connected** — back-feeding can damage the Pi or the UPS.
+> 4. **Use a star/bus 5 V distribution rail (18–20 AWG)** from the UPS output so GSM 1.5–2 A LTE bursts draw straight from the UPS, NOT through thin jumpers chained through the Pi header.
 
 ---
 
-## 1. Component-by-component wiring
+## 1. Power Distribution (5 V 3 A UPS → Star Power Bus)
 
-### 1.1 AMG8833 thermal array (I2C)
+Wire the UPS `5V OUT (+)` and `GND (-)` to a small terminal block / perfboard
+power bus (recommended: **3 A inline fuse or PTC polyfuse** + optional **5.6 V
+SMBJ5.0A TVS diode** across 5 V and GND):
 
-| Wire color | Raspberry Pi pin | Signal | Note |
+```
+                      ┌──[20 AWG]──► Pi Pin 2 & Pin 4 (5 V IN)
+5 V 3 A UPS (+) ──[3A Fuse]──┼──[20 AWG]──► A7670C GSM VCC (+ 470–1000 µF & 100 nF caps)
+                      └──[22 AWG]──► AMG8833 VIN (only if breakout has onboard 3.3 V LDO)
+
+                      ┌──[20 AWG]──► Pi Pin 6 & Pin 39 (GND)
+5 V 3 A UPS (-) ──────┼──[20 AWG]──► A7670C GSM GND (common ground)
+                      └──[22 AWG]──► Shared GND rail (AMG8833, LEDs, Buzzer, Reed, Mic)
+```
+
+- Connecting **both Pin 2 and Pin 4** in parallel (and **Pin 6 + Pin 39** for GND) splits current across two header contacts, reducing voltage drop under YOLO + IR LED load.
+- The UPS operates transparently without an I2C fuel-gauge chip, so battery percentage is not reported in software.
+
+---
+
+## 2. Component-by-Component Wiring
+
+### 2.1 5 V 3 A UPS (GPIO Power Input — replaces USB-C)
+
+| Wire | Connection | Note |
+| :--- | :--- | :--- |
+| Red (20 AWG) | UPS `5V OUT (+)` → 5 V Bus → **Pin 2 & Pin 4 (5V)** | Regulated 5.0–5.15 V max; **unplug USB-C** |
+| Black (20 AWG) | UPS `GND (-)` → GND Bus → **Pin 6 & Pin 39 (GND)** | Common ground with all modules |
+
+### 2.2 AMG8833 Thermal Array (I2C)
+
+| Wire color | Connection | Signal | Note |
 | :--- | :--- | :--- | :--- |
-| Orange | Pin 2 (5V) | `VIN` | ⚠️ only safe if your breakout has an onboard 3.3V regulator (see §3.1) |
-| Brown | Pin 30 (GND) | `GND` | ✅ |
+| Orange | **5 V Bus** (or Pin 1 3.3V if 3.3V breakout) | `VIN` | ⚠️ Verify onboard 3.3 V LDO before feeding 5 V (§4.1) |
+| Brown | Pin 30 (GND) / GND Bus | `GND` | ✅ |
 | Blue | Pin 3 (GPIO 2) | `SDA` | ✅ |
 | Yellow | Pin 5 (GPIO 3) | `SCL` | ✅ |
-| Gray | **Pin 22 (GPIO 25)** | `INT` | 🔴 **CHANGED** — was on Pin 25, which is GND |
-| Violet | — (unconnected) | `ADDR` | ✅ floating → I2C address `0x69` |
+| Gray | **Pin 22 (GPIO 25)** *(or unplugged)* | `INT` | ✅ Never connect to Pin 25 (GND) |
+| Violet | Unconnected (or GND for `0x68`) | `ADDR` | Auto-detected (`0x69` / `0x68`) |
 
-- **I2C address:** `0x69` (ADDR floating) or `0x68` (ADDR → GND). The test auto-detects both.
-- **`INT` may be left unplugged** for the test — we poll over I2C and never use the interrupt.
-
-### 1.2 INMP441 microphone (I2S)
+### 2.3 INMP441 Microphone (I2S)
 
 | Wire color | Raspberry Pi pin | Signal | Note |
 | :--- | :--- | :--- | :--- |
-| Red | Pin 17 (3.3V) | `VDD` | ✅ strictly 3.3 V |
+| Red | Pin 17 (3.3V) | `VDD` | ✅ Strictly 3.3 V |
 | Brown | Pin 14 (GND) | `GND` | ✅ |
 | Yellow | Pin 12 (GPIO 18) | `SCK` (BCLK) | ✅ `PCM_CLK` |
 | Green | Pin 35 (GPIO 19) | `WS` (LRCLK) | ✅ `PCM_FS` |
-| Blue | **Pin 38 (GPIO 20)** | `SD` (DOUT) | 🔴 **CHANGED** — was on Pin 28 (`ID_SC`) |
-| White | Pin 9 (GND) | `L/R` | ✅ tied low → left channel |
+| Blue | **Pin 38 (GPIO 20)** | `SD` (DOUT) | ✅ `PCM_DIN` (not Pin 28) |
+| White | Pin 9 (GND) | `L/R` | ✅ Tied low = left channel |
 
-- **Pin 28 is `GPIO 1` (`ID_SC`), not I2S.** The I2S data-in (`PCM_DIN`) is **Pin 38 (`GPIO 20`)**.
+> Required `/boot/firmware/config.txt` overlay: `dtparam=i2s=on` and `dtoverlay=googlevoicehat-soundcard`.
 
-> ⚠️ **Required software step** — if `arecord -l` / `sd.query_devices()` shows **0 input
-> devices**, the I2S sound-card driver isn't loaded (this is a config problem, not wiring).
-> Add to `/boot/firmware/config.txt` (Bookworm; `/boot/config.txt` on Bullseye) below the
-> last `[all]` line, then `sudo reboot`:
-> ```
-> dtparam=i2s=on
-> dtoverlay=googlevoicehat-soundcard
-> ```
-> Verify with `arecord -l` — you should now see a `sndrpigooglevoi` card. It runs natively
-> at 48 kHz, 2 channels, S32_LE; sounddevice/PyAudio resample it to 16 kHz mono automatically.
+### 2.4 Status LEDs (Common Cathode, 220 Ω Resistors)
 
-### 1.3 Status LEDs (common cathode)
+| Wire color | Raspberry Pi pin | Signal | Meaning |
+| :--- | :--- | :--- | :--- |
+| Red | Pin 29 (GPIO 5) | Red LED anode | Blinking = Alarm, Steady = Fault |
+| Green | Pin 16 (GPIO 23) | Green LED anode | Steady = Away (Armed) |
+| Yellow | Pin 13 (GPIO 27) | Yellow LED anode | Steady = Home, Blinking = Exit/Entry Delay |
+| Common | Pin 6 / GND Bus | Common cathode | ✅ Shared GND |
+
+### 2.5 Active Buzzer (3-pin Module)
 
 | Wire color | Raspberry Pi pin | Signal | Note |
 | :--- | :--- | :--- | :--- |
-| Red | Pin 29 (GPIO 5) | Red LED anode | ✅ works (paper Table 4.1 uses GPIO 22/Pin 15) |
-| Green | Pin 16 (GPIO 23) | Green LED anode | ✅ |
-| Yellow | Pin 13 (GPIO 27) | Yellow LED anode | ✅ |
-| — | Pin 6 (GND) | Common cathode | ✅ |
-
-- Each LED needs a **220 Ω** series resistor (usually soldered to the LED leg).
-- ⚠️ **Note for the firmware:** the capstone manuscript has two red-LED pins — Fig 3.10 says
-  `GPIO 5`/Pin 29, Table 4.1 says `GPIO 22`/Pin 15. Your physical wiring is **GPIO 5**,
-  so `config.py` uses GPIO 5. Keep firmware and wiring aligned on this.
-
-### 1.4 Active buzzer (3-pin module, direct)
-
-| Wire color | Raspberry Pi pin | Signal | Note |
-| :--- | :--- | :--- | :--- |
-| Red | Pin 1 (3.3V) | `VCC` | ⚠️ a 5V-rated buzzer may be silent here (see §3.3) |
-| Yellow | Pin 18 (GPIO 24) | `I/O` | ✅ |
+| Red | Pin 1 (3.3V) *(or 5 V Bus if 5V-only)* | `VCC` | Verify loudness with `test_buzzer.py` |
+| Yellow | Pin 18 (GPIO 24) | `I/O` | Active-LOW in `config.py` |
 | Black | Pin 20 (GND) | `GND` | ✅ |
 
-- Polarity is **unknown until tested** — `test_buzzer.py` determines active-high vs active-low.
-- The paper specifies a 5V buzzer switched by a 2N2222 transistor; your 3-pin module is the
-  "pre-built" alternative. Both are valid, but the firmware polarity must match (see §3.3).
+### 2.6 A7670C 4G LTE GSM Module (UART)
 
-### 1.5 A7670C 4G LTE GSM module (UART)
-
-| Wire color | Raspberry Pi pin | Signal | Note |
+| Wire color | Connection | Signal | Note |
 | :--- | :--- | :--- | :--- |
-| Red | Pin 4 (5V) | `VCC` | ⚠️ add decoupling caps (see §3.2) |
-| Gray | Pin 34 (GND) | `GND` | ✅ |
-| Blue | Pin 10 (GPIO 15 = Pi RX) | Module `TXD` | ✅ crossover (module→Pi) |
-| Green | Pin 8 (GPIO 14 = Pi TX) | Module `RXD` | ✅ crossover (Pi→module) |
-| White | — (unconnected) | — | ✅ |
+| Red (20 AWG) | **5 V UPS Bus** *(direct, not via Pi)* | `VCC` | Add **470–1000 µF + 100 nF** across `VCC`/`GND` |
+| Gray (20 AWG) | **GND Bus** + Pin 34 (GND) | `GND` | Common ground |
+| Blue | Pin 10 (GPIO 15 = Pi RX) | Module `TXD` | ⚠️ Check idle voltage ≤ 3.3 V (§4.2) |
+| Green | Pin 8 (GPIO 14 = Pi TX) | Module `RXD` | ✅ Crossover |
 
-- **UART crossover:** Pi TX → module RX, Pi RX → module TX. ✅ correct here.
-- ⚠️ **Voltage level:** the A7670C silicon is 1.8V. Verify the module `TXD` idle voltage
-  with a multimeter before trusting the link (see §3.2).
+### 2.7 Magnetic Reed Switch (Normally Open — Fail-Safe Closed Loop)
 
-### 1.6 OV5647 IR camera (CSI)
-
-| Connection | Note |
-| :--- | :--- |
-| CSI ribbon → CSI port | Metal contacts face the **HDMI ports**; blue stiffener faces USB/Ethernet |
-| `/boot/firmware/config.txt` | `camera_auto_detect=0` + `dtoverlay=ov5647` |
-
----
-
-## 2. Annotated 40-pin header map
-
-Pins your wiring uses are labeled. `( )` = unused.
-
-```
-       3V3 [Buzzer VCC]  (1)  (2)  5V [Thermal VIN]
- SDA [Thermal] GPIO2    (3)  (4)  5V [GSM VCC]
- SCL [Thermal] GPIO3    (5)  (6)  GND [LED cathode]
-               GPIO4    (7)  (8)  GPIO14 TXD [GSM → module RXD]
- GND [Mic L/R]          (9)  (10) GPIO15 RXD [GSM ← module TXD]
-               GPIO17   (11) (12) GPIO18 PCM_CLK [Mic SCK]
-               GPIO27   (13) (14) GND [Mic GND]
-               GPIO22   (15) (16) GPIO23 [LED Green]
- 3V3 [Mic VDD]          (17) (18) GPIO24 [Buzzer I/O]
-               GPIO10   (19) (20) GND [Buzzer GND]
-               GPIO9    (21) (22) GPIO25 [Thermal INT]  ← CHANGED from Pin 25
-               GPIO11   (23) (24) GPIO8  ( )
- GND [was thermal INT]  (25) (26) GPIO7  ( )
-               GPIO0    (27) (28) GPIO1  ( )  ← was Mic SD (WRONG)
-               GPIO5    (29) (30) GND [Thermal GND]
-               GPIO6    (31) (32) GPIO12 ( )
-               GPIO13   (33) (34) GND [GSM GND]
- GPIO19 PCM_FS [Mic WS] (35) (36) GPIO16 ( )
-               GPIO26   (37) (38) GPIO20 PCM_DIN [Mic SD]  ← CHANGED from Pin 28
- GND                    (39) (40) GPIO21 PCM_DOUT ( )
-```
-
----
-
-## 3. Safety notes & open decisions
-
-### 3.1 Thermal `VIN` (5 V vs 3.3 V)
-The bare AMG8833 chip is **3.3 V max**. Your orange wire supplies **5 V**:
-- **Safe** if your breakout has an onboard 3.3 V LDO (most `GY-AMG8833`/Adafruit boards do).
-- **Dangerous** if it's a bare 3.3 V-only board with no regulator.
-- **Check:** after powering the sensor alone (SDA/SCL disconnected from the Pi), measure
-  `SDA→GND` and `SCL→GND`. Both must read **~3.3 V**, not 5 V.
-
-### 3.2 GSM UART level & LTE current bursts
-- **TXD voltage check:** power the module alone, measure `Module TXD → GND`:
-  - **~3.3 V** → safe direct.
-  - **~5 V** → add a `1 kΩ + 2 kΩ` divider on `Module TXD → Pi Pin 10` (5V → 3.33V).
-  - **~1.8 V** → use a 1.8V↔3.3V level shifter (or tie the board's `VIO` pin to Pi 3.3V).
-- **Decoupling:** solder a **470–1000 µF** electrolytic + **100 nF** ceramic cap across the
-  module `VCC`/`GND` (mind polarity) and use short 20–22 AWG power wires. LTE TX bursts draw
-  **1.5–2 A** and can brown-out the Pi without this.
-- **Serial console:** `sudo raspi-config nonint do_serial_hw 0` + `do_serial_cons 1`, then reboot.
-
-### 3.3 Buzzer polarity & voltage
-- Your module is wired **directly** (no 2N2222), so `test_buzzer.py` detects polarity.
-- If it stays **silent** on both polarities, it's likely a 5V buzzer under-driven at 3.3V —
-  move `VCC` to **Pin 2 (5V)**.
-- **If you later switch to the paper's bare 5V buzzer + 2N2222 circuit** (active-high):
-  ```
-  Pi 5V (Pin 2) ──► Buzzer (+)
-                    Buzzer (-) ──► 2N2222 Collector
-  Pi GPIO24 (Pin 18) ──[1 kΩ]──► 2N2222 Base ──[10 kΩ]──► GND
-  Pi GND (Pin 20) ◄──────────── 2N2222 Emitter
-  ```
-  (Optional 1N4148 flyback diode across the buzzer if it's coil-based.)
-
-### 3.4 Reed switch — use the NORMALLY OPEN (NO) one
-Use the **NO** reed switch (the one that closes/conducts when the magnet is near).
-Mount the magnet on the door and the reed on the frame:
 ```
 Pi 3.3V (Pin 1) ──[10 kΩ]──┬──[1 kΩ]──► GPIO 4 (Pin 7)
                            │
-                   [NO Reed Switch] ──► GND (Pin 39)
+                   [NO Reed Switch] ──► GND (Pin 39 / GND Bus)
 ```
-- Door CLOSED (magnet near) → reed closed → GPIO 4 = LOW (secure).
-- Door OPEN (magnet away) → reed open → GPIO 4 = HIGH (alarm).
-- Wire cut → circuit open → HIGH (fail-safe!).
 
-> The paper calls this "normally closed", but that means the *loop* is closed when
-> the door is closed/secure — physically that requires the **NO** reed switch. If you
-> wire the NC ("closed") one instead, the logic inverts and you lose fail-safe. Test
-> with `test_reed_switch.py`.
+- Door CLOSED (magnet near) → reed closed → `GPIO 4 = LOW` (secure).
+- Door OPEN (magnet away) or wire cut → `GPIO 4 = HIGH` (open / trigger).
 
----
+### 2.8 OV5647 IR-Cut Camera (CSI)
 
-## 4. Power & protection summary
-
-| Concern | Protection |
-| :--- | :--- |
-| Pi GPIO is 3.3 V only | Verify every data pin reads ≤3.3 V before connecting |
-| GSM LTE TX bursts (1.5–2 A) | 470–1000 µF + 100 nF across `VCC`/`GND` |
-| AMG8833 5 V `VIN` | Confirm onboard LDO / measure SDA-SCL at 3.3 V |
-| Buzzer GPIO current | 3-pin module has onboard resistor; bare transistor needs 1 kΩ base resistor |
-| LED current | 220 Ω per LED |
-| Reed switch short / EMI | 10 kΩ pull-up + 1 kΩ series, debounce |
+- CSI ribbon contacts face HDMI ports; blue stiffener faces USB/Ethernet.
+- `/boot/firmware/config.txt`: `camera_auto_detect=0` + `dtoverlay=ov5647`.
 
 ---
 
-## 5. Pre-power multimeter checklist
+## 3. Annotated 40-Pin Header Map (UPS GPIO Powered)
 
-1. **Shorts:** resistance between `5V` and `GND`, and `3.3V` and `GND` — neither near 0 Ω.
-2. **Thermal INT** on Pin 22 (or unplugged), **not** Pin 25.
-3. **Mic SD** on Pin 38 (GPIO 20), **not** Pin 28.
-4. **AMG8833 I2C** idle voltage = ~3.3 V (not 5 V).
-5. **GSM TXD** idle voltage = ~3.3 V (add divider/shifter if 5 V or 1.8 V).
-6. **5 V rail** under load stays ≥ 4.75 V (`vcgencmd get_throttled` = `0x0`).
+```
+       3V3 [Buzzer/Reed] (1)  (2)  5V IN [UPS 5V Bus (+)]
+ SDA [Thermal] GPIO2     (3)  (4)  5V IN [UPS 5V Bus (+)]
+ SCL [Thermal] GPIO3     (5)  (6)  GND   [UPS GND Bus (-) / LED cathode]
+ [Reed Switch] GPIO4     (7)  (8)  GPIO14 TXD [GSM → module RXD]
+ GND [Mic L/R]           (9)  (10) GPIO15 RXD [GSM ← module TXD]
+               GPIO17   (11)  (12) GPIO18 PCM_CLK [Mic SCK]
+ [LED Yellow]  GPIO27   (13)  (14) GND [Mic GND]
+               GPIO22   (15)  (16) GPIO23 [LED Green]
+ 3V3 [Mic VDD]          (17)  (18) GPIO24 [Buzzer I/O]
+               GPIO10   (19)  (20) GND [Buzzer GND]
+               GPIO9    (21)  (22) GPIO25 [Thermal INT (optional)]
+               GPIO11   (23)  (24) GPIO8  ( )
+ GND                    (25)  (26) GPIO7  ( )
+               GPIO0    (27)  (28) GPIO1  ( )
+ [LED Red]     GPIO5    (29)  (30) GND [Thermal GND]
+               GPIO6    (31)  (32) GPIO12 ( )
+               GPIO13   (33)  (34) GND [GSM GND]
+ GPIO19 PCM_FS [Mic WS] (35)  (36) GPIO16 ( )
+               GPIO26   (37)  (38) GPIO20 PCM_DIN [Mic SD]
+ GND [UPS GND Bus (-)]  (39)  (40) GPIO21 ( )
+```
+
+---
+
+## 4. Safety Notes & Pre-Power Multimeter Checklist
+
+### 4.1 Thermal `VIN` (5 V vs 3.3 V)
+- Power the AMG8833 breakout alone first; measure `SDA→GND` and `SCL→GND`. Both must read **~3.3 V**, never 5 V.
+
+### 4.2 GSM UART Level & LTE Current Bursts
+- Measure `Module TXD → GND` idle voltage: ~3.3 V is safe direct; 5 V requires a `1 kΩ / 2 kΩ` divider; 1.8 V requires a 1.8 V ↔ 3.3 V level shifter (or tying `VIO` to 3.3 V).
+- Disable serial console: `sudo raspi-config nonint do_serial_hw 0 && sudo raspi-config nonint do_serial_cons 1`.
+
+### 4.3 Pre-Power Multimeter Checklist (Mandatory with GPIO 5 V UPS!)
+1. **USB-C unplugged:** Confirm nothing is plugged into the Pi USB-C power port.
+2. **UPS output voltage:** Measure UPS `5V OUT` unloaded and with dummy load — must be **4.95 V – 5.15 V** (never > 5.25 V).
+3. **Polarity:** Double-check Red (+) → Pin 2/4 and Black (-) → Pin 6/39 (reversed GPIO power destroys the Pi instantly).
+4. **No shorts:** Continuity check between 5 V bus and GND, and 3.3 V and GND — neither near 0 Ω.
+5. **Under-load stability:** After boot, run `vcgencmd get_throttled` during camera + YOLO + SMS test — must remain `throttled=0x0`.

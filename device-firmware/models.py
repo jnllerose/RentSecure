@@ -28,6 +28,43 @@ import numpy as np
 from config import MODELS
 
 _FACE_CASCADE = None
+_CLAHE = None
+
+
+def _get_clahe():
+    global _CLAHE
+    if _CLAHE is None:
+        _CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    return _CLAHE
+
+
+def normalize_gray_clahe(gray):
+    """Apply CLAHE + light Gaussian blur to stabilize visible vs IR LED lighting."""
+    eq = _get_clahe().apply(gray)
+    return cv2.GaussianBlur(eq, (3, 3), 0)
+
+
+def preprocess_for_yolo(bgr):
+    """Normalize nighttime IR monochrome / magenta-cast OV5647 frames for YOLOv8n.
+
+    Daytime RGB frames pass through untouched. Under IR LEDs or heavy purple/pink
+    IR-cut cast, neutralizes color distortion and applies CLAHE so COCO person
+    detection stays accurate in dark rooms.
+    """
+    if bgr is None or bgr.ndim != 3:
+        return bgr
+    small = cv2.resize(bgr, (64, 48), interpolation=cv2.INTER_AREA)
+    b_mean, g_mean, r_mean = [float(v) for v in cv2.mean(small)[:3]]
+    luma = 0.114 * b_mean + 0.587 * g_mean + 0.299 * r_mean
+    magenta_cast = ((r_mean + b_mean) * 0.5 - g_mean) > 18.0
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    low_sat = float(np.mean(hsv[:, :, 1])) < 28.0
+
+    if luma < 75.0 or magenta_cast or low_sat:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        norm = normalize_gray_clahe(gray)
+        return cv2.cvtColor(norm, cv2.COLOR_GRAY2BGR)
+    return bgr
 
 
 def _find_haar_cascade():
@@ -69,7 +106,7 @@ def _get_face_cascade():
 def detect_faces(image, scale_factor=1.1, min_neighbors=7, min_size=(65, 65)):
     """Return a list of (x, y, w, h) face boxes in a BGR image, filtering out flat walls."""
     raw_gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
-    eq = cv2.equalizeHist(raw_gray)
+    eq = normalize_gray_clahe(raw_gray)
     candidates = _get_face_cascade().detectMultiScale(
         eq, scale_factor, min_neighbors, minSize=min_size
     )
@@ -147,7 +184,7 @@ class FaceRecognizer:
             gray = cv2.resize(raw_gray, (self.size, self.size), interpolation=cv2.INTER_AREA)
         else:
             gray = raw_gray
-        return cv2.equalizeHist(gray), raw_std
+        return normalize_gray_clahe(gray), raw_std
 
     def recognize(self, face_img):
         """Return (label_id, distance, name, is_match). LOWER distance = better match."""
@@ -318,8 +355,9 @@ class NCNNPersonDetector:
 
     def detect(self, image):
         """Return list of (x1, y1, x2, y2, conf, class_id) in original image coords."""
-        h_orig, w_orig = image.shape[:2]
-        padded, scale, pad_l, pad_t = _letterbox(image, self.imgsz)
+        proc = preprocess_for_yolo(image)
+        h_orig, w_orig = proc.shape[:2]
+        padded, scale, pad_l, pad_t = _letterbox(proc, self.imgsz)
         # Convert BGR -> RGB and create normalized CHW ncnn.Mat
         rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
         in_mat = self._ncnn.Mat.from_pixels(

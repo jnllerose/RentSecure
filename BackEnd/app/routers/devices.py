@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db
-from ..models import Device
+from ..models import Device, DeviceState
 from ..schemas import DeviceOut, DeviceRegister, FaceProfile
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
@@ -81,6 +81,16 @@ def list_devices(
     return [_to_out(d) for d in rows]
 
 
+def _clear_shared_device_state(db: Session) -> None:
+    """Reset runtime mode/door status on unbind/transfer without touching event history."""
+    state = db.get(DeviceState, 1)
+    if state is not None:
+        state.mode = None
+        state.door_open = None
+        state.door_updated_at = None
+        state.last_seen = None
+
+
 @router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_device(
     device_id: str,
@@ -101,6 +111,7 @@ def delete_device(
             status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
         )
     db.delete(device)
+    _clear_shared_device_state(db)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -125,5 +136,6 @@ def transfer_device(
             status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
         )
     db.delete(device)
+    _clear_shared_device_state(db)
     db.commit()
     return {"transferred": True, "device_id": device_id}
