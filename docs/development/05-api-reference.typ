@@ -78,6 +78,7 @@ Device endpoints require `X-Device-Id` and `X-Device-Key`.
   [*Endpoint*], [*Method*], [*Notes*],
   [`/api/device/heartbeat`], [POST], [`firmware`, `door_open` → returns current mode],
   [`/api/device/door`], [POST], [instant reed open/close update],
+  [`/api/device/mode`], [POST], [sync local mode change (owner auto-disarm / BLE)],
   [`/api/device/config`], [GET], [returns synced `contacts` + `settings`],
   [`/api/device/events` & `.../batch`], [POST], [report events (triggers Expo Push)],
   [`/api/device/events/{id}`], [GET / PATCH], [check `acknowledged_at` / attach 8 s `video_url`],

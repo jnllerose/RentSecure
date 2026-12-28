@@ -121,6 +121,11 @@ class BackendClient:
         status, body = self._post("/api/device/door", {"door_open": bool(door_open)})
         return status == 200, body
 
+    def set_device_mode(self, mode):
+        """Push a local mode change (e.g. owner auto-disarm or BLE toggle) to backend."""
+        status, body = self._post("/api/device/mode", {"mode": mode})
+        return status == 200, body
+
     def send_event(self, event_type, title, details="", image_url=None, video_url=None):
         """Report an event (Intrusion / Voice SOS / Device Status)."""
         payload = {"type": event_type, "title": title, "details": details}

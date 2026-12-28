@@ -127,8 +127,10 @@ MODELS = {
     "face_labels": "models/face_labels.json",           # {"0": "owner"} label map
     "face_threshold": 60.0,                             # stricter LBPH threshold (was 75.0)
     "face_size": 200,                                   # must match train_face.py
+    "min_face_sharpness": 35.0,                         # Laplacian variance floor (skips blurry frames)
     "person_detector": "models/yolov8n_ncnn_model",     # lightweight NCNN YOLOv8n (320x320)
     "person_conf": 0.26,                                # tuned for close-up / partial-body entry
+    "sprint_person_conf": 0.55,                         # single high-conf frame catches fast sprint entry
     "person_iou": 0.45,
     "person_threads": 2,                                # cap to 2 of 4 Pi cores
 }

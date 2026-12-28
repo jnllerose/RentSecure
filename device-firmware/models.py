@@ -186,6 +186,16 @@ class FaceRecognizer:
             gray = raw_gray
         return normalize_gray_clahe(gray), raw_std
 
+    @staticmethod
+    def sharpness(face_img, size: int = 200) -> float:
+        """Laplacian variance of resized grayscale crop (low = motion blur)."""
+        if face_img is None or face_img.size == 0:
+            return 0.0
+        gray = cv2.cvtColor(face_img, cv2.COLOR_BGR2GRAY) if face_img.ndim == 3 else face_img
+        if size and (gray.shape[0] != size or gray.shape[1] != size):
+            gray = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA)
+        return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
     def recognize(self, face_img):
         """Return (label_id, distance, name, is_match). LOWER distance = better match."""
         if self.recognizer is None:
@@ -202,13 +212,15 @@ class FaceRecognizer:
         """Return list of dict results for all detected faces in a BGR frame."""
         results = []
         for (x, y, w, h) in detect_faces(frame):
-            label, dist, name, is_match = self.recognize(frame[y:y + h, x:x + w])
+            crop = frame[y:y + h, x:x + w]
+            label, dist, name, is_match = self.recognize(crop)
             results.append({
                 "box": (int(x), int(y), int(w), int(h)),
                 "label": label,
                 "distance": round(dist, 1),
                 "name": name,
                 "match": is_match,
+                "sharpness": round(self.sharpness(crop, self.size), 1),
             })
         return results
 
@@ -234,13 +246,15 @@ class FaceRecognizer:
                 continue
             roi = frame[ry1:ry2, rx1:rx2]
             for (fx, fy, fw, fh) in detect_faces(roi):
-                label, dist, name, is_match = self.recognize(roi[fy:fy + fh, fx:fx + fw])
+                crop = roi[fy:fy + fh, fx:fx + fw]
+                label, dist, name, is_match = self.recognize(crop)
                 results.append({
                     "box": (rx1 + int(fx), ry1 + int(fy), int(fw), int(fh)),
                     "label": label,
                     "distance": round(dist, 1),
                     "name": name,
                     "match": is_match,
+                    "sharpness": round(self.sharpness(crop, self.size), 1),
                 })
         return results
 

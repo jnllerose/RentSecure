@@ -31,12 +31,18 @@ materials stay fully aligned with the deployed system.
 
 == 2. Raspberry Pi Firmware (`device-firmware/`)
 
-- *Heat-first privacy-preserving verification (`firmware.py`)* — in `AWAY` mode,
-  a debounced door-open event triggers a 15 s `ENTRY_DELAY`, followed by
-  *Stage 1* (AMG8833 thermal gate at 4 Hz for up to 4 s while the camera stays
-  OFF). Only if sustained heat (`>=2` hot readings) is confirmed does *Stage 2*
-  open the OV5647 camera, pause Voice SOS for full CPU headroom, flush 3 stale
-  warmup frames, and run multi-frame YOLOv8n + LBPH verification (up to 15 frames).
+- *Instant heat-first `DOOR_WATCH` & consensus verification (`firmware.py`)* —
+  in `AWAY` mode, a debounced door-open event enters *Stage 1 (`DOOR_WATCH`)*
+  immediately (`t = 0 s`, camera stays OFF), polling AMG8833 at 4 Hz with a
+  6-sample (~1.5 s) sliding window for as long as the door stays open (catching
+  late/hesitant intruders) plus a 12 s post-close tail (catching quick-slip
+  intruders). Once heat confirms (`>=2/6`), *Stage 2* pauses Voice SOS, opens
+  OV5647, flushes 3 warmup frames, and runs sharpness-gated (Laplacian variance
+  `>= 35`) consensus YOLOv8n + LBPH verification across all person boxes (also
+  catching single high-confidence sprint frames `>= 0.55`). Confirmed owners
+  auto-disarm to `HOME` and sync via `POST /api/device/mode`; unknown/masked
+  persons trigger an immediate alarm (`0 s` extra wait); non-human heat filters
+  silently and resumes `DOOR_WATCH` after an 8 s cooldown.
 - *IR camera color-profile compensation (`models.py`, `train_on_device.py`)* —
   automatic IR/low-light/magenta-cast detection converts dark/tinted IR frames
   to CLAHE-normalized grayscale-BGR before YOLOv8n (`person_conf = 0.26`).

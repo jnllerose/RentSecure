@@ -15,7 +15,7 @@
   stroke: 0.6pt,
   inset: 6pt,
   [*Flow*], [*Payload*],
-  [Device → Backend], [Heartbeat (`firmware`, `door_open`, every 30 s), instant door edge (`POST /api/device/door`), events + snapshot/8 s MP4 upload (`POST /api/device/events`, `PATCH .../events/{id}`, `events/batch`), face status + `registered_faces` list, raw JPEG face preview frames],
+  [Device → Backend], [Heartbeat (`firmware`, `door_open`, every 30 s), instant door edge (`POST /api/device/door`), local mode sync (`POST /api/device/mode` on owner auto-disarm or BLE toggle), events + snapshot/8 s MP4 upload (`POST /api/device/events`, `PATCH .../events/{id}`, `events/batch`), face status + `registered_faces` list, raw JPEG face preview frames],
   [Backend → Device], [Desired security mode (`Home` / `Away`), synced contacts (≤5) & settings (`GET /api/device/config` every 60 s), app `"I'm safe"` event ack status, face enrollment commands (`pending`/`capturing`/`training`/`delete_face`), OTA metadata],
   [App ↔ Backend], [JWT auth, devices & ownership transfer, per-user events + `"I'm safe"` ack, contacts, settings, mode, device/door status, presigned/signed media URLs, Expo push tokens, WebSockets (`/api/events/ws`, `/api/face-preview/ws`)],
   [App ↔ Device (Local)], [BLE GATT (`STATUS`, `PAIR_INFO`, HMAC-signed `CONTROL`, chunked `RESPONSE`) for pairing, Wi-Fi setup, offline Home/Away, buzzer test, factory reset; BLE-token-authenticated LAN HTTP/WS (`:8081`) for offline face registration],

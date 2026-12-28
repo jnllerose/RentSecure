@@ -1,0 +1,435 @@
+"""Tests for instant DOOR_WATCH, consensus voting, intruder archetypes, and mode sync."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+FIRMWARE_DIR = Path(__file__).resolve().parents[2] / "device-firmware"
+for p in (str(BACKEND_DIR), str(FIRMWARE_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+
+def _cold_pixels() -> list[float]:
+    return [24.0] * 64
+
+
+def _hot_pixels() -> list[float]:
+    px = [24.0] * 64
+    for i in (27, 28, 35, 36):
+        px[i] = 31.5
+    return px
+
+
+class _FakeReed:
+    def __init__(self, is_open: bool = False):
+        # Normally-open reed: is_pressed == True means door CLOSED
+        self.is_pressed = not is_open
+
+    def set_open(self, is_open: bool) -> None:
+        self.is_pressed = not is_open
+
+
+class _FakeCamera:
+    def __init__(self, frames: list[object]):
+        self._frames = frames
+        self._idx = 0
+        self.closed = False
+
+    def capture_array(self):
+        frame = self._frames[min(self._idx, len(self._frames) - 1)]
+        self._idx += 1
+        return frame
+
+    def stop(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _SeqDetector:
+    """Returns scripted YOLO detections [(x1, y1, x2, y2, conf, cls), ...] per call."""
+
+    def __init__(self, script: list[list[tuple]]):
+        self._script = script
+        self._idx = 0
+
+    def detect(self, _frame):
+        dets = self._script[min(self._idx, len(self._script) - 1)]
+        self._idx += 1
+        return dets
+
+
+class _SeqFaceRecognizer:
+    """Returns scripted recognize_person_faces outputs per call."""
+
+    def __init__(self, script: list[list[dict]], threshold: float = 60.0):
+        self._script = script
+        self._idx = 0
+        self.threshold = threshold
+
+    def recognize_person_faces(self, _frame, _person_boxes):
+        res = self._script[min(self._idx, len(self._script) - 1)]
+        self._idx += 1
+        return res
+
+
+def _make_fw(
+    *,
+    reed: _FakeReed,
+    thermal_script: list[list[float]],
+    person_script: list[list[tuple]] | None = None,
+    face_script: list[list[dict]] | None = None,
+    post_close_watch: float = 0.15,
+    false_alarm_cooldown: float = 0.08,
+):
+    from firmware import Firmware, State
+
+    fw = Firmware(
+        exit_delay=0.0,
+        entry_delay=0.0,
+        verify_window=2.0,
+        alarm_duration=5.0,
+        post_close_watch=post_close_watch,
+        false_alarm_cooldown=false_alarm_cooldown,
+        thermal_poll_interval=0.01,
+        verify_frame_interval=0.005,
+        init_hardware=False,
+    )
+    fw.reed = reed
+    fw.thermal_bus = object()
+    fw.thermal_addr = 0x69
+    fw.person = _SeqDetector(person_script or [[]])
+    fw.face = _SeqFaceRecognizer(face_script) if face_script is not None else None
+    fw.state = State.AWAY
+
+    thermal_idx = {"i": 0}
+    cam_opens = {"count": 0}
+    alarms: list[dict] = []
+    events: list[tuple[str, str]] = []
+    mode_changes: list[str] = []
+
+    def read_thermal():
+        idx = thermal_idx["i"]
+        thermal_idx["i"] += 1
+        return thermal_script[min(idx, len(thermal_script) - 1)]
+
+    def open_cam():
+        cam_opens["count"] += 1
+        return _FakeCamera([{"frame": i} for i in range(20)])
+
+    fw._read_thermal_pixels = read_thermal
+    fw._open_camera = open_cam
+    fw._on_alarm = lambda payload: alarms.append(payload)
+    fw._on_event = lambda et, details: events.append((et, str(details)))
+    fw._on_mode_change = lambda mode: mode_changes.append(mode)
+    return fw, cam_opens, alarms, events, mode_changes
+
+
+def _wait_until(predicate, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Pure consensus voting unit tests
+# ---------------------------------------------------------------------------
+def test_consensus_blocks_lucky_borderline_intruder_frames():
+    from firmware import evaluate_verification_votes
+
+    dec, name, _ = evaluate_verification_votes(
+        frames_checked=10,
+        person_hits=8,
+        max_person_conf=0.72,
+        owner_votes={"Edimar": 2},
+        owner_dists={"Edimar": [58.5, 59.1]},
+        unknown_votes=5,
+        threshold=60.0,
+        has_camera=True,
+        early=False,
+    )
+    assert dec == "intruder"
+    assert name is None
+
+
+def test_consensus_clears_owner_despite_one_bad_frame():
+    from firmware import evaluate_verification_votes
+
+    dec, name, _ = evaluate_verification_votes(
+        frames_checked=6,
+        person_hits=6,
+        max_person_conf=0.80,
+        owner_votes={"Edimar": 3},
+        owner_dists={"Edimar": [44.0, 46.5, 48.0]},
+        unknown_votes=1,
+        threshold=60.0,
+        has_camera=True,
+        early=False,
+    )
+    assert dec == "owner"
+    assert name == "Edimar"
+
+
+def test_consensus_catches_sprint_intruder_single_high_conf_frame():
+    from firmware import evaluate_verification_votes
+
+    dec, _, _ = evaluate_verification_votes(
+        frames_checked=15,
+        person_hits=1,
+        max_person_conf=0.71,
+        owner_votes={},
+        owner_dists={},
+        unknown_votes=0,
+        threshold=60.0,
+        has_camera=True,
+        early=False,
+    )
+    assert dec == "intruder"
+
+
+def test_consensus_filters_single_low_conf_glitch():
+    from firmware import evaluate_verification_votes
+
+    dec, _, _ = evaluate_verification_votes(
+        frames_checked=15,
+        person_hits=1,
+        max_person_conf=0.30,
+        owner_votes={},
+        owner_dists={},
+        unknown_votes=0,
+        threshold=60.0,
+        has_camera=True,
+        early=False,
+    )
+    assert dec == "no_person"
+
+
+# ---------------------------------------------------------------------------
+# End-to-end Firmware DOOR_WATCH & scenario tests
+# ---------------------------------------------------------------------------
+def test_instant_intruder_triggers_immediate_alarm():
+    from firmware import State
+
+    reed = _FakeReed(is_open=True)
+    fw, cam_opens, alarms, _events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=[_hot_pixels(), _hot_pixels()],
+        person_script=[[(100, 50, 300, 450, 0.78, 0)]] * 15,
+        face_script=[[{"box": (140, 80, 90, 90), "name": "unknown", "distance": 84.0, "match": False, "sharpness": 90.0}]] * 15,
+    )
+    try:
+        t0 = time.monotonic()
+        fw._on_door_open()
+        assert _wait_until(lambda: len(alarms) == 1, timeout=2.0)
+        assert time.monotonic() - t0 < 1.5  # instant verify, no 15 s blind delay
+        assert fw.state == State.ALARM
+        assert cam_opens["count"] == 1
+        assert alarms[0]["type"] == "intrusion"
+    finally:
+        fw.stop()
+
+
+def test_late_hesitant_intruder_caught_while_door_stays_open():
+    from firmware import State
+
+    reed = _FakeReed(is_open=True)
+    thermal_script = [_cold_pixels()] * 15 + [_hot_pixels(), _hot_pixels()]
+    fw, cam_opens, alarms, _events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=thermal_script,
+        person_script=[[(100, 50, 300, 450, 0.81, 0)]] * 15,
+        face_script=[[{"box": (140, 80, 90, 90), "name": "unknown", "distance": 79.0, "match": False, "sharpness": 85.0}]] * 15,
+    )
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: len(alarms) == 1, timeout=2.5)
+        assert fw.state == State.ALARM
+        assert cam_opens["count"] == 1
+    finally:
+        fw.stop()
+
+
+def test_quick_slip_intruder_caught_after_door_immediately_closes():
+    from firmware import State
+
+    reed = _FakeReed(is_open=False)
+    thermal_script = [_cold_pixels()] * 5 + [_hot_pixels(), _hot_pixels()]
+    fw, cam_opens, alarms, _events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=thermal_script,
+        person_script=[[(100, 50, 300, 450, 0.82, 0)]] * 15,
+        face_script=[[]] * 15,  # masked / face hidden -> fail-secure ALARM
+        post_close_watch=0.5,
+    )
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: len(alarms) == 1, timeout=2.5)
+        assert fw.state == State.ALARM
+        assert cam_opens["count"] == 1
+    finally:
+        fw.stop()
+
+
+def test_no_heat_keeps_camera_off_and_returns_to_away():
+    from firmware import State
+
+    reed = _FakeReed(is_open=False)
+    fw, cam_opens, alarms, events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=[_cold_pixels()] * 50,
+        post_close_watch=0.1,
+    )
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: fw.state == State.AWAY and len(events) >= 1, timeout=2.0)
+        assert cam_opens["count"] == 0
+        assert alarms == []
+        assert events[0][0] == "non_intrusion"
+    finally:
+        fw.stop()
+
+
+def test_false_alarm_heat_filtered_then_later_real_intruder_still_caught():
+    from firmware import State
+
+    reed = _FakeReed(is_open=True)
+    thermal_script = [_hot_pixels(), _hot_pixels(), _hot_pixels(), _hot_pixels()]
+    person_script = [[]] * 15 + [[(100, 50, 300, 450, 0.77, 0)]] * 15
+    face_script = [[{"box": (140, 80, 90, 90), "name": "unknown", "distance": 91.0, "match": False, "sharpness": 75.0}]] * 15
+    fw, cam_opens, alarms, events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=thermal_script,
+        person_script=person_script,
+        face_script=face_script,
+        false_alarm_cooldown=0.05,
+    )
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: len(alarms) == 1, timeout=3.0)
+        assert cam_opens["count"] == 2
+        assert any(et == "non_intrusion" for et, _ in events)
+        assert fw.state == State.ALARM
+    finally:
+        fw.stop()
+
+
+def test_owner_verified_with_blur_skipped_auto_disarms_to_home():
+    from firmware import State
+
+    reed = _FakeReed(is_open=True)
+    face_script = [
+        [{"box": (140, 80, 90, 90), "name": "unknown", "distance": 82.0, "match": False, "sharpness": 12.0}],
+        [{"box": (140, 80, 90, 90), "name": "Edimar", "distance": 43.0, "match": True, "sharpness": 95.0}],
+        [{"box": (140, 80, 90, 90), "name": "Edimar", "distance": 45.0, "match": True, "sharpness": 92.0}],
+        [{"box": (140, 80, 90, 90), "name": "Edimar", "distance": 44.0, "match": True, "sharpness": 98.0}],
+    ]
+    fw, cam_opens, alarms, events, mode_changes = _make_fw(
+        reed=reed,
+        thermal_script=[_hot_pixels(), _hot_pixels()],
+        person_script=[[(100, 50, 300, 450, 0.85, 0)]] * 15,
+        face_script=face_script,
+    )
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: fw.state == State.HOME and len(mode_changes) == 1, timeout=2.0)
+        assert alarms == []
+        assert cam_opens["count"] == 1
+        assert mode_changes == ["Home"]
+        assert any(et == "owner" and "Edimar" in details for et, details in events)
+    finally:
+        fw.stop()
+
+
+# ---------------------------------------------------------------------------
+# Backend /api/device/mode & CloudSync anti-clobber tests
+# ---------------------------------------------------------------------------
+def test_device_mode_endpoint_syncs_owner_auto_disarm(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "mode_sync.db"))
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-0123456789-0123456789-0123456789")
+    monkeypatch.delenv("S3_BUCKET", raising=False)
+
+    from app.database import reset_db
+    from app.limiter import limiter
+    from app.main import app
+
+    reset_db()
+    limiter.reset()
+
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"full_name": "Edimar", "phone": "09171234567", "password": "password123"},
+        )
+        assert reg.status_code == 201, reg.text
+        u_hdr = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        dev_id = "rs_test_device_01"
+        dev_secret = "super_secret_device_key_1234"
+        bind = client.post(
+            "/api/devices",
+            headers=u_hdr,
+            json={"device_id": dev_id, "secret": dev_secret, "name": "Room 101"},
+        )
+        assert bind.status_code == 201, bind.text
+        d_hdr = {"X-Device-Id": dev_id, "X-Device-Key": dev_secret}
+
+        # App sets Away mode -> heartbeat returns Away
+        assert client.put("/api/mode", headers=u_hdr, json={"mode": "Away"}).status_code == 200
+        hb1 = client.post("/api/device/heartbeat", headers=d_hdr, json={"firmware": "1.0.0"})
+        assert hb1.status_code == 200 and hb1.json()["mode"] == "Away"
+
+        # Pi pushes Home after owner face verification
+        push = client.post("/api/device/mode", headers=d_hdr, json={"mode": "Home"})
+        assert push.status_code == 200
+        assert push.json()["mode"] == "Home"
+
+        # Heartbeat and app /api/mode both reflect Home (never re-arms!)
+        hb2 = client.post("/api/device/heartbeat", headers=d_hdr, json={"firmware": "1.0.0"})
+        assert hb2.status_code == 200 and hb2.json()["mode"] == "Home"
+        app_mode = client.get("/api/mode", headers=u_hdr)
+        assert app_mode.status_code == 200 and app_mode.json()["mode"] == "Home"
+
+
+def test_cloud_sync_flushes_pending_local_mode_before_applying_heartbeat(tmp_path, monkeypatch):
+    import cloud
+    import device_identity
+
+    ident_path = tmp_path / ".device_identity.json"
+    monkeypatch.setattr(device_identity, "IDENTITY_PATH", ident_path)
+    monkeypatch.setattr(cloud, "CONFIG_CACHE_PATH", tmp_path / ".synced_config.json")
+    device_identity.provision()
+
+    cs = cloud.CloudSync(base_url="http://localhost:8000")
+    pushed = []
+
+    class _StubClient:
+        def __init__(self):
+            self.online = False
+
+        def set_device_mode(self, mode):
+            if not self.online:
+                return False, "offline"
+            pushed.append(mode)
+            return True, json.dumps({"mode": mode})
+
+    cs.client = _StubClient()
+    cs._pending_mode = "Home"
+
+    # While offline, flush returns False and keeps _pending_mode intact
+    assert cs._flush_pending_mode() is False
+    assert cs._pending_mode == "Home"
+
+    # When connectivity returns, pending "Home" flushes and clears cleanly
+    cs.client.online = True
+    assert cs._flush_pending_mode() is True
+    assert cs._pending_mode is None
+    assert pushed == ["Home"]

@@ -1,14 +1,16 @@
 stateDiagram-v2
     [*] --> HOME
-    HOME --> EXIT_DELAY : arm (App / BLE)
+    HOME --> EXIT_DELAY : arm (App / BLE, 30s)
     EXIT_DELAY --> AWAY : exit delay done
-    AWAY --> ENTRY_DELAY : door opens (or open at arming)
-    ENTRY_DELAY --> VERIFYING : entry delay done
-    VERIFYING --> AWAY : no heat / no person / owner match
-    VERIFYING --> ALARM : heat + person + unknown face
+    AWAY --> DOOR_WATCH : door opens (instant t=0s)
+    DOOR_WATCH --> AWAY : door closed + 12s no heat
+    DOOR_WATCH --> VERIFYING : sliding heat hit (>=2/6)
+    VERIFYING --> DOOR_WATCH : non-human heat (8s cooldown)
+    VERIFYING --> HOME : owner consensus (auto-disarm)
+    VERIFYING --> ALARM : unknown / hidden face (instant)
     ALARM --> AWAY : alarm duration (60s)
     AWAY --> HOME : disarm (App / BLE)
-    ENTRY_DELAY --> HOME : disarm
+    DOOR_WATCH --> HOME : disarm
     VERIFYING --> HOME : disarm
     ALARM --> HOME : disarm
     HOME --> ALARM : Voice SOS (help me / emergency / call police / intruder)

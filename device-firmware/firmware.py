@@ -3,27 +3,31 @@
 firmware.py — RentSecure device firmware (multi-sensor state machine daemon)
 ===========================================================================
 
-The always-on controller that ties the sensors together using the verified
-trigger logic (thermal AND YOLO fusion, then multi-frame face verification):
+The always-on controller that ties the sensors together using instant,
+privacy-preserving heat-first verification and sharpness-gated multi-frame
+consensus voting:
 
     HOME ──arm()──► EXIT_DELAY (30s) ──► AWAY (armed)
-    AWAY ──door open──► ENTRY_DELAY (15s) ──► VERIFYING (8s)
-       └──disarm()────────────────────────────► HOME
+    AWAY ──door open (t=0s)──► DOOR_WATCH (AMG8833 only; camera OFF)
+       │                         ├─ persistent while door stays open (catches late intruders)
+       │                         └─ +12s post-close tail (catches quick-slip intruders)
+       └──disarm()──────────────────────────────────────────────────────► HOME
 
-    VERIFYING → thermal heat + multi-frame YOLO person?
-        ├─ no  → non-intrusion: log, stay silent, back to AWAY
-        └─ yes → face recognized as owner across frames? → owner: log, back to AWAY
-                 └─ unregistered / no face → ALARM (60s): buzzer + red LED
-                                             + snapshot + 8s video + SMS
+    DOOR_WATCH ──sliding heat hit (>=2 of last 6 samples)──► VERIFYING (camera ON, ~5.5s)
+       ├─ no person verified → false alarm filtered (silent) → DOOR_WATCH (8s cooldown)
+       ├─ owner consensus verified → auto-disarm to HOME (syncs mode to backend)
+       └─ unknown / hidden face → ALARM immediately (0s extra delay):
+                                  buzzer (60s) + red LED + snapshot + 8s MP4 + Push + SMS
 
-Voice SOS ("help") is active in both HOME and AWAY (cooldown configured in config.py).
+Voice SOS is active in both HOME and AWAY (paused only while camera verification
+or face enrollment is actively running on the Pi 4B).
 """
 
+import collections
+import statistics
 import threading
 import time
 from enum import Enum
-
-import numpy as np
 
 from config import BUZZER, CAMERA, LEDS, MODELS, REED, THERMAL, VOICE
 
@@ -32,29 +36,120 @@ class State(Enum):
     HOME = "home"
     EXIT_DELAY = "exit_delay"
     AWAY = "away"
-    ENTRY_DELAY = "entry_delay"
+    DOOR_WATCH = "door_watch"
     VERIFYING = "verifying"
     ALARM = "alarm"
 
 
+def evaluate_verification_votes(
+    *,
+    frames_checked: int,
+    person_hits: int,
+    max_person_conf: float,
+    owner_votes: dict[str, int],
+    owner_dists: dict[str, list[float]],
+    unknown_votes: int,
+    threshold: float,
+    has_camera: bool,
+    sprint_person_conf: float = 0.55,
+    early: bool = False,
+) -> tuple[str | None, str | None, float]:
+    """Evaluate accumulated multi-frame vision votes.
+
+    Returns (decision, owner_name, median_distance) where decision is:
+      - early=True:  "owner", "intruder", or None (keep collecting frames)
+      - early=False: "owner", "intruder", or "no_person"
+    """
+    best_name = None
+    best_votes = 0
+    best_med = 999.0
+    best_min = 999.0
+    if owner_votes:
+        # Pick highest-vote identity; tie-break by lowest median LBPH distance
+        ranked = sorted(
+            owner_votes.items(),
+            key=lambda kv: (-kv[1], float(statistics.median(owner_dists[kv[0]]))),
+        )
+        best_name, best_votes = ranked[0]
+        dists = owner_dists[best_name]
+        best_med = float(statistics.median(dists))
+        best_min = float(min(dists))
+
+    total_owner_votes = sum(owner_votes.values())
+    total_face_votes = total_owner_votes + unknown_votes
+
+    if early:
+        # Fast owner clear (~1.2-1.8 s): >=3 sharp consistent matches, zero unknowns, clear margin
+        if best_votes >= 3 and unknown_votes == 0 and best_med <= (threshold - 4.0):
+            return "owner", best_name, best_med
+        # Conservative early intruder alarm (~3-3.5 s): gives returning owner time to look up
+        if (
+            frames_checked >= 8
+            and person_hits >= 3
+            and unknown_votes >= 4
+            and total_owner_votes == 0
+        ):
+            return "intruder", None, 999.0
+        return None, None, 999.0
+
+    # End-of-window person gate: >=2 person frames OR 1 high-confidence sprint frame
+    min_person_hits = 2 if (has_camera and frames_checked >= 2) else 1
+    person_ok = (person_hits >= min_person_hits) or (max_person_conf >= sprint_person_conf)
+    if not person_ok:
+        return "no_person", None, 999.0
+
+    # Majority consensus clear (prevents 2 lucky borderline frames against many UNREG from clearing)
+    if (
+        best_name is not None
+        and best_votes >= 2
+        and total_face_votes > 0
+        and (best_votes / float(total_face_votes)) >= 0.65
+        and best_med <= (threshold - 2.0)
+    ):
+        return "owner", best_name, best_med
+
+    # Unmistakable single-glance clear (e.g., owner turned head away except 1 crystal-clear frame)
+    if (
+        best_name is not None
+        and best_votes == 1
+        and unknown_votes == 0
+        and total_face_votes == 1
+        and best_min <= (threshold - 12.0)
+    ):
+        return "owner", best_name, best_min
+
+    # Person verified without owner consensus (unknown face, hidden/masked face, or no model)
+    return "intruder", None, 999.0
+
+
 class Firmware:
-    """RentSecure state machine with sensor fusion and multi-frame verification."""
+    """RentSecure state machine with instant thermal door-watch & consensus verification."""
 
     def __init__(
         self,
         exit_delay: float = 30.0,
-        entry_delay: float = 15.0,
-        verify_window: float = 8.0,
+        entry_delay: float = 0.0,
+        verify_window: float = 6.0,
         alarm_duration: float = 60.0,
+        post_close_watch: float = 12.0,
+        false_alarm_cooldown: float = 8.0,
+        thermal_poll_interval: float = 0.25,
+        verify_frame_interval: float = 0.28,
+        init_hardware: bool = True,
     ):
-        self.exit_delay = exit_delay
-        self.entry_delay = entry_delay
-        self.verify_window = verify_window
-        self.alarm_duration = alarm_duration
+        self.exit_delay = max(0.0, float(exit_delay))
+        self.entry_delay = max(0.0, float(entry_delay))
+        self.verify_window = max(2.0, float(verify_window))
+        self.alarm_duration = max(1.0, float(alarm_duration))
+        self.post_close_watch = max(0.0, float(post_close_watch))
+        self.false_alarm_cooldown = max(0.0, float(false_alarm_cooldown))
+        self.thermal_poll_interval = max(0.005, float(thermal_poll_interval))
+        self.verify_frame_interval = max(0.005, float(verify_frame_interval))
 
         self.state = State.HOME
         self.buzzer_enabled = True
         self._stop = threading.Event()
+        self._state_lock = threading.RLock()
         self._face_lock = threading.Lock()
 
         self.reed = None
@@ -69,11 +164,13 @@ class Firmware:
         self._on_alarm = None        # callback hook: on_alarm(state_dict)
         self._on_event = None        # callback hook: on_event(event_type, details)
         self._on_door_change = None  # callback hook: on_door_change(is_open: bool)
+        self._on_mode_change = None  # callback hook: on_mode_change(mode: "Home" | "Away")
 
-        self._init_gpio()
-        self._init_thermal()
-        self._init_vision()
-        self._init_voice()
+        if init_hardware:
+            self._init_gpio()
+            self._init_thermal()
+            self._init_vision()
+            self._init_voice()
 
     # ------------------------------------------------------------------ setup
     def _init_gpio(self) -> None:
@@ -102,35 +199,29 @@ class Firmware:
 
     def _init_vision(self) -> None:
         try:
-            from models import PersonDetector
+            from models import load_person_detector
 
-            self.person = PersonDetector(
-                MODELS["person_detector"], conf=MODELS.get("person_conf", 0.40)
-            )
-            print("[firmware] person detector:", getattr(self.person, "backend", "?"))
+            self.person = load_person_detector()
+            print("[firmware] person detector loaded:", MODELS["person_detector"])
         except Exception as e:
-            print("[firmware] person detector init failed:", e)
-
+            print("[firmware] person detector unavailable:", e)
         self.reload_face_model()
 
     def reload_face_model(self) -> bool:
-        """Load (or reload/clear) the trained owner LBPH face model from disk."""
+        """Load or hot-reload the on-device LBPH face model."""
         try:
-            from pathlib import Path
+            from models import load_face_recognizer
 
-            if Path(MODELS["face_recognizer"]).exists():
-                from models import load_face_recognizer
-
-                rec = load_face_recognizer()
-                with self._face_lock:
-                    self.face = rec
-                print("[firmware] face recognizer loaded")
-                return True
+            rec = load_face_recognizer()
+            with self._face_lock:
+                self.face = rec
+            print("[firmware] face recognizer loaded:", MODELS["face_recognizer"])
+            return True
+        except Exception as e:
             with self._face_lock:
                 self.face = None
-        except Exception as e:
-            print("[firmware] face recognizer init failed:", e)
-        return False
+            print("[firmware] face recognizer unavailable:", e)
+            return False
 
     def _init_voice(self) -> None:
         try:
@@ -170,39 +261,55 @@ class Firmware:
         return self._door_open()
 
     # ------------------------------------------------------------------ arming
-    def arm(self) -> None:
-        if self.state == State.HOME:
-            self.state = State.EXIT_DELAY
-            self._log("arming (exit delay)")
+    def arm(self, notify_mode_change: bool = False) -> None:
+        started = False
+        with self._state_lock:
+            if self.state == State.HOME:
+                self.state = State.EXIT_DELAY
+                started = True
+        if started:
+            self._log("arming (exit delay %.0fs)" % self.exit_delay)
+            if notify_mode_change and self._on_mode_change:
+                self._on_mode_change("Away")
             threading.Thread(target=self._run_exit_delay, daemon=True).start()
 
-    def disarm(self) -> None:
-        if self.state in (
-            State.AWAY,
-            State.ENTRY_DELAY,
-            State.EXIT_DELAY,
-            State.VERIFYING,
-            State.ALARM,
-        ):
-            self.state = State.HOME
+    def disarm(self, notify_mode_change: bool = False) -> None:
+        changed = False
+        with self._state_lock:
+            if self.state in (
+                State.AWAY,
+                State.DOOR_WATCH,
+                State.EXIT_DELAY,
+                State.VERIFYING,
+                State.ALARM,
+            ):
+                self.state = State.HOME
+                changed = True
+        if changed:
             self._silence_alarm()
             self._set_led("green", False)
             self._set_led("red", False)
             self._set_led("yellow", True)  # Home = steady yellow
             self._log("disarmed (HOME)")
+            if notify_mode_change and self._on_mode_change:
+                self._on_mode_change("Home")
 
     def _run_exit_delay(self) -> None:
         deadline = time.monotonic() + self.exit_delay
-        while time.monotonic() < deadline and self.state == State.EXIT_DELAY:
+        while time.monotonic() < deadline and self.state == State.EXIT_DELAY and not self._stop.is_set():
             self._toggle_led("yellow")
-            time.sleep(0.5)
-        if self.state == State.EXIT_DELAY:
-            self.state = State.AWAY
+            time.sleep(min(0.5, max(0.01, deadline - time.monotonic())))
+        became_away = False
+        with self._state_lock:
+            if self.state == State.EXIT_DELAY:
+                self.state = State.AWAY
+                became_away = True
+        if became_away:
             self._set_led("yellow", False)
             self._set_led("green", True)  # Away = steady green
             self._log("armed (AWAY)")
             if self._door_open():
-                self._log("door is OPEN at arming -> starting entry delay")
+                self._log("door is OPEN at arming -> starting instant DOOR_WATCH")
                 self._on_door_open()
 
     # -------------------------------------------------------------- main loop
@@ -234,167 +341,233 @@ class Firmware:
             time.sleep(0.05)
 
     def _on_door_open(self) -> None:
-        if self.state == State.AWAY:
-            self.state = State.ENTRY_DELAY
-            self._log("door opened while armed (entry delay)")
-            threading.Thread(target=self._run_entry_delay, daemon=True).start()
-
-    def _run_entry_delay(self) -> None:
-        deadline = time.monotonic() + self.entry_delay
-        while time.monotonic() < deadline and self.state == State.ENTRY_DELAY:
-            self._toggle_led("yellow")
-            time.sleep(0.2)
-        if self.state == State.ENTRY_DELAY:
-            self._run_verification()
-
-    def _run_verification(self) -> None:
-        self.state = State.VERIFYING
-        self._set_led("yellow", False)
-        self._log("verifying (thermal + multi-frame YOLO/face)…")
-
-        person, owner, face_name, frame, summary = self._verify()
-        if self.state != State.VERIFYING:
-            self._log("verification aborted (mode changed)")
-            return
-        if not person:
-            self._emit_event("non_intrusion", summary or "no human verified")
-            self._log("non-intrusion: %s" % (summary or "no human verified"))
-            self._to_away()
-            return
-        if owner:
-            self._emit_event("owner", "%s (%s)" % (face_name, summary))
-            self._log("owner detected (%s): no alarm" % face_name)
-            self._to_away()
-            return
-        # Unregistered person confirmed across multiple frames → intrusion + 8s clip
-        self._trigger_alarm(frame=frame, source="intrusion", details=summary)
+        should_watch = False
+        with self._state_lock:
+            if self.state == State.AWAY:
+                self.state = State.DOOR_WATCH
+                should_watch = True
+        if should_watch:
+            self._log("door opened while armed -> instant DOOR_WATCH (thermal active, camera OFF)")
+            threading.Thread(target=self._run_door_watch, daemon=True).start()
 
     def _to_away(self) -> None:
-        self.state = State.AWAY
+        with self._state_lock:
+            if self.state in (State.DOOR_WATCH, State.VERIFYING, State.ALARM):
+                self.state = State.AWAY
+        self._set_led("yellow", False)
         self._set_led("green", True)
 
-    # ------------------------------------------------------------ verification
-    def _thermal_gate(self, max_wait: float) -> tuple[bool, int]:
-        """Stage 1 (privacy-preserving): confirm human heat BEFORE opening camera.
-
-        Polls AMG8833 at ~4 Hz for up to `max_wait` seconds. Counts cumulative
-        hot readings (so brief movement doesn't wipe progress). Triggers once
-        `thermal_hits >= 2` (~0.5 s when a person is present).
-        """
+    # --------------------------------------------------- stage 1: door watch
+    def _read_thermal_pixels(self) -> list[float] | None:
         if self.thermal_bus is None or self.thermal_addr is None:
-            return True, 0  # no sensor attached -> fall through to camera
+            return None
         from test_thermal import read_pixels
 
-        deadline = time.monotonic() + max_wait
-        hits = 0
+        return read_pixels(self.thermal_bus, self.thermal_addr)
+
+    def _sample_thermal(self) -> tuple[bool, float, float, int]:
+        """Take one AMG8833 reading. Returns (is_hot, ambient_c, max_c, hot_pixels)."""
+        pixels = self._read_thermal_pixels()
+        if pixels is None:
+            return True, 0.0, 0.0, 0  # no sensor attached -> fall through to camera
+        ambient = float(statistics.median(pixels))
+        max_t = float(max(pixels))
+        hot = sum(
+            1
+            for t in pixels
+            if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
+        )
+        strong_close = (
+            hot >= 2
+            and max_t >= (ambient + THERMAL["hot_delta_c"] + 1.0)
+            and max_t > 26.5
+        )
+        is_hot = hot >= THERMAL["hot_min_pixels"] or strong_close
+        return is_hot, ambient, max_t, hot
+
+    def _run_door_watch(self) -> None:
+        """Instant, persistent thermal-only watch (Stage 1).
+
+        - Starts at t=0s when the door opens (optional entry_delay defaults to 0s).
+        - Polls AMG8833 at ~4 Hz with a 6-sample (~1.5 s) sliding window so room
+          temperature drift never accumulates while the door stays open.
+        - Stays active for the entire time the door remains open (catching late /
+          hesitant intruders) PLUS `post_close_watch` seconds after the door
+          closes (catching quick-slip intruders who shut the door immediately).
+        - Keeps OV5647 completely OFF until sustained body heat (>=2 of last 6
+          samples) triggers Stage 2 camera verification.
+        """
+        if self.entry_delay > 0:
+            deadline = time.monotonic() + self.entry_delay
+            while time.monotonic() < deadline and self.state == State.DOOR_WATCH and not self._stop.is_set():
+                self._toggle_led("yellow")
+                time.sleep(min(0.2, max(0.01, deadline - time.monotonic())))
+            self._set_led("yellow", False)
+
+        recent_hot: collections.deque[int] = collections.deque(maxlen=6)
+        closed_since: float | None = None
+        cooldown_until = 0.0
+        logged_false_alarm = False
         sample_idx = 0
-        while time.monotonic() < deadline and self.state == State.VERIFYING:
+        thermal_avail = self.thermal_bus is not None and self.thermal_addr is not None
+
+        while self.state == State.DOOR_WATCH and not self._stop.is_set():
             t0 = time.monotonic()
+
+            if self._door_open():
+                closed_since = None
+            else:
+                if closed_since is None:
+                    closed_since = t0
+                    self._log(
+                        "door closed -> continuing thermal tail for %.0fs"
+                        % self.post_close_watch
+                    )
+                if (t0 - closed_since) >= self.post_close_watch:
+                    if not logged_false_alarm:
+                        self._emit_event(
+                            "non_intrusion",
+                            "door opened/closed with no human heat detected",
+                        )
+                        self._log("non-intrusion: door closed and no heat detected")
+                    self._to_away()
+                    return
+
+            if t0 < cooldown_until:
+                time.sleep(self.thermal_poll_interval)
+                continue
+
             sample_idx += 1
-            try:
-                pixels = read_pixels(self.thermal_bus, self.thermal_addr)
-                ambient = float(np.median(pixels))
-                max_t = float(max(pixels))
-                hot = sum(
-                    1
-                    for t in pixels
-                    if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
-                )
-                strong_close = (
-                    hot >= 2
-                    and max_t >= (ambient + THERMAL["hot_delta_c"] + 1.0)
-                    and max_t > 26.5
-                )
-                is_hot = hot >= THERMAL["hot_min_pixels"] or strong_close
-                if is_hot:
-                    hits += 1
-                self._log(
-                    "thermal %d: amb=%.1fC max=%.1fC hot=%d/%d hits=%d/2"
-                    % (sample_idx, ambient, max_t, hot, THERMAL["hot_min_pixels"], hits)
-                )
-                if hits >= 2:
-                    return True, hits
-            except Exception as e:
-                self._log("thermal read error: %s" % e)
+            heat_confirmed = False
+            hits = 0
+            if not thermal_avail:
+                heat_confirmed = True
+            else:
+                try:
+                    is_hot, ambient, max_t, hot = self._sample_thermal()
+                    recent_hot.append(1 if is_hot else 0)
+                    hits = sum(recent_hot)
+                    if is_hot or sample_idx <= 2 or sample_idx % 8 == 0:
+                        self._log(
+                            "thermal %d: amb=%.1fC max=%.1fC hot=%d/%d win_hits=%d/2"
+                            % (sample_idx, ambient, max_t, hot, THERMAL["hot_min_pixels"], hits)
+                        )
+                    if hits >= 2:
+                        heat_confirmed = True
+                except Exception as e:
+                    self._log("thermal read error: %s" % e)
+
+            if heat_confirmed:
+                recent_hot.clear()
+                with self._state_lock:
+                    if self.state != State.DOOR_WATCH:
+                        return
+                    self.state = State.VERIFYING
+
+                self._log("heat confirmed -> Stage 2 camera verification (YOLO + consensus LBPH)…")
+                decision, owner_name, frame, summary = self._verify_camera(thermal_hits=hits)
+
+                if self.state != State.VERIFYING:
+                    self._log("verification aborted (mode changed)")
+                    return
+
+                if decision == "owner":
+                    self._emit_event(
+                        "owner",
+                        "Owner verified (%s) — auto-disarmed (%s)" % (owner_name, summary),
+                    )
+                    self._log("owner verified (%s): auto-disarming to HOME" % owner_name)
+                    self.disarm(notify_mode_change=True)
+                    return
+
+                if decision == "intruder":
+                    # 2A: fire alarm immediately (0 s extra delay) so 8s clip catches entry
+                    self._trigger_alarm(frame=frame, source="intrusion", details=summary)
+                    return
+
+                # decision == "no_person": heat was non-human -> silent filter, keep watching
+                self._emit_event("non_intrusion", summary or "no human verified")
+                self._log("non-intrusion: %s" % (summary or "no human verified"))
+                logged_false_alarm = True
+                with self._state_lock:
+                    if self.state != State.VERIFYING:
+                        return
+                    self.state = State.DOOR_WATCH
+                cooldown_until = time.monotonic() + self.false_alarm_cooldown
+                continue
+
             elapsed = time.monotonic() - t0
-            if elapsed < 0.25:
-                time.sleep(0.25 - elapsed)
-        return False, hits
+            if elapsed < self.thermal_poll_interval:
+                time.sleep(self.thermal_poll_interval - elapsed)
 
-    def _verify(self, max_frames: int = 15):
-        """Heat-first privacy-preserving verification: Thermal -> Camera (YOLO + LBPH).
+    # ------------------------------------------- stage 2: camera verification
+    def _open_camera(self):
+        """Open Picamera2 for Stage 2 verification and flush initial warmup frames."""
+        from picamera2 import Picamera2
 
-        Stage 1 polls AMG8833 while OV5647 stays OFF. Only if sustained human
-        heat is detected does Stage 2 open the camera, pause Voice SOS for full
-        Pi 4B CPU headroom, flush stale frames, and verify person + registered
-        face across multiple frames.
+        picam2 = Picamera2()
+        picam2.configure(
+            picam2.create_preview_configuration(
+                main={"size": (CAMERA["width"], CAMERA["height"]), "format": "RGB888"},
+                buffer_count=2,
+            )
+        )
+        picam2.start()
+        for _ in range(3):
+            picam2.capture_array()
+            time.sleep(0.05)
+        return picam2
 
-        Returns (person_confirmed, owner_confirmed, owner_name, best_frame, summary).
+    def _verify_camera(self, thermal_hits: int = 0, max_frames: int = 15):
+        """Stage 2 verification after heat is confirmed.
+
+        Pauses Voice SOS for full Pi 4B CPU headroom, opens OV5647, runs
+        IR-normalized YOLOv8n + sharpness-gated consensus LBPH across all
+        detected person boxes.
+
+        Returns (decision, owner_name, best_frame, summary) where decision is
+        "owner", "intruder", or "no_person".
         """
         thermal_avail = self.thermal_bus is not None and self.thermal_addr is not None
         if self.person is None and not thermal_avail:
-            return True, False, None, None, "sensors disabled"
+            return "intruder", None, None, "sensors disabled"
 
-        # Stage 1: Thermal heat gate (camera remains OFF)
-        thermal_wait = min(4.0, max(2.0, self.verify_window * 0.5))
-        thermal_ok, thermal_hits = self._thermal_gate(thermal_wait)
-        if self.state != State.VERIFYING:
-            return False, False, None, None, "aborted"
-        if not thermal_ok:
-            return (
-                False,
-                False,
-                None,
-                None,
-                f"no heat detected (thermal_hits={thermal_hits})",
-            )
-
-        # Stage 2: Heat confirmed -> pause Voice SOS and open camera for YOLO + LBPH
         if self.voice is not None and hasattr(self.voice, "pause"):
             self.voice.pause()
 
         picam2 = None
         if self.person is not None:
             try:
-                from picamera2 import Picamera2
-
-                picam2 = Picamera2()
-                picam2.configure(
-                    picam2.create_preview_configuration(
-                        main={"size": (CAMERA["width"], CAMERA["height"]), "format": "RGB888"},
-                        buffer_count=2,
-                    )
-                )
-                picam2.start()
-                # Flush initial stale/auto-exposure frames before verifying
-                for _ in range(3):
-                    picam2.capture_array()
-                    time.sleep(0.05)
+                picam2 = self._open_camera()
             except Exception as e:
                 print("[firmware] camera start failed:", e)
                 picam2 = None
 
         try:
-            cam_window = max(4.0, self.verify_window - 2.0)
+            cam_window = max(3.5, self.verify_window)
             deadline = time.monotonic() + cam_window
             frames_checked = 0
             person_hits = 0
+            max_person_conf = 0.0
             face_frames = 0
-            owner_hits = 0
-            unknown_hits = 0
-            best_owner_name = None
-            best_owner_dist = 999.0
+            blur_frames = 0
+            owner_votes: dict[str, int] = {}
+            owner_dists: dict[str, list[float]] = {}
+            unknown_votes = 0
             best_frame = None
             best_face_frame = None
 
             with self._face_lock:
                 face_rec = self.face
-            threshold = getattr(face_rec, "threshold", MODELS.get("face_threshold", 60.0))
+            threshold = float(getattr(face_rec, "threshold", MODELS.get("face_threshold", 60.0)))
+            min_sharpness = float(MODELS.get("min_face_sharpness", 35.0))
+            sprint_conf = float(MODELS.get("sprint_person_conf", 0.55))
 
             while (
                 frames_checked < max_frames
                 and time.monotonic() < deadline
                 and self.state == State.VERIFYING
+                and not self._stop.is_set()
             ):
                 t0 = time.monotonic()
                 frames_checked += 1
@@ -407,26 +580,38 @@ class Firmware:
                     has_person = len(dets) > 0
                     if has_person:
                         person_hits += 1
+                        frame_conf = max(
+                            (float(d[4]) for d in dets if len(d) >= 5),
+                            default=float(MODELS.get("person_conf", 0.26)),
+                        )
+                        if frame_conf > max_person_conf:
+                            max_person_conf = frame_conf
                         if best_frame is None:
                             best_frame = bgr
                 elif bgr is None and self.person is None:
                     has_person = True
                     person_hits += 1
+                    max_person_conf = 1.0
 
                 face_msg = "skipped"
                 if bgr is not None and has_person and face_rec is not None:
-                    is_owner, name, dist, saw_face = self._check_face(bgr, face_rec, dets)
-                    if saw_face:
+                    outcome, name, dist = self._check_faces(
+                        bgr, face_rec, dets, min_sharpness=min_sharpness
+                    )
+                    if outcome == "owner":
                         face_frames += 1
                         best_face_frame = bgr
-                        face_msg = "%s(%.1f,%s)" % (name, dist, "MATCH" if is_owner else "UNREG")
-                        if is_owner:
-                            owner_hits += 1
-                            if dist < best_owner_dist:
-                                best_owner_dist = dist
-                                best_owner_name = name
-                        else:
-                            unknown_hits += 1
+                        owner_votes[name] = owner_votes.get(name, 0) + 1
+                        owner_dists.setdefault(name, []).append(dist)
+                        face_msg = "%s(%.1f,MATCH)" % (name, dist)
+                    elif outcome == "unknown":
+                        face_frames += 1
+                        best_face_frame = bgr
+                        unknown_votes += 1
+                        face_msg = "unknown(%.1f,UNREG)" % dist
+                    elif outcome == "blur":
+                        blur_frames += 1
+                        face_msg = "BLUR(skipped)"
                     else:
                         face_msg = "NONE"
                 elif bgr is not None and has_person:
@@ -437,49 +622,78 @@ class Firmware:
                     % (frames_checked, max_frames, "YES" if has_person else "NO", face_msg)
                 )
 
-                if owner_hits >= 2:
+                early_dec, early_name, early_med = evaluate_verification_votes(
+                    frames_checked=frames_checked,
+                    person_hits=person_hits,
+                    max_person_conf=max_person_conf,
+                    owner_votes=owner_votes,
+                    owner_dists=owner_dists,
+                    unknown_votes=unknown_votes,
+                    threshold=threshold,
+                    has_camera=picam2 is not None,
+                    sprint_person_conf=sprint_conf,
+                    early=True,
+                )
+                if early_dec == "owner":
                     chosen = best_face_frame if best_face_frame is not None else best_frame
                     summary = (
-                        f"owner verified ({owner_hits}/{frames_checked} frames, "
-                        f"thermal_hits={thermal_hits})"
+                        f"owner consensus ({owner_votes[early_name]}/{frames_checked} frames, "
+                        f"med={early_med:.1f}, thermal={thermal_hits})"
                     )
-                    return True, True, best_owner_name, chosen, summary
+                    return "owner", early_name, chosen, summary
+                if early_dec == "intruder":
+                    chosen = best_face_frame if best_face_frame is not None else best_frame
+                    summary = (
+                        f"intruder consensus (thermal={thermal_hits}, "
+                        f"person={person_hits}/{frames_checked}, unknown={unknown_votes}, "
+                        f"blur={blur_frames})"
+                    )
+                    return "intruder", None, chosen, summary
 
                 elapsed = time.monotonic() - t0
-                if elapsed < 0.28:
-                    time.sleep(0.28 - elapsed)
+                if elapsed < self.verify_frame_interval:
+                    time.sleep(self.verify_frame_interval - elapsed)
 
             if self.state != State.VERIFYING:
-                return False, False, None, None, "aborted"
+                return "no_person", None, None, "aborted"
 
             chosen_frame = best_face_frame if best_face_frame is not None else best_frame
-            min_person_hits = 2 if (picam2 is not None and frames_checked >= 2) else 1
-            person_ok = person_hits >= min_person_hits
+            decision, best_name, best_med = evaluate_verification_votes(
+                frames_checked=frames_checked,
+                person_hits=person_hits,
+                max_person_conf=max_person_conf,
+                owner_votes=owner_votes,
+                owner_dists=owner_dists,
+                unknown_votes=unknown_votes,
+                threshold=threshold,
+                has_camera=picam2 is not None,
+                sprint_person_conf=sprint_conf,
+                early=False,
+            )
 
-            if not person_ok:
+            if decision == "no_person":
                 summary = (
                     f"false alarm filtered: heat detected (hits={thermal_hits}), "
-                    f"no human verified ({person_hits}/{frames_checked} frames)"
+                    f"no human verified ({person_hits}/{frames_checked} frames, "
+                    f"max_conf={max_person_conf:.2f})"
                 )
-                return False, False, None, chosen_frame, summary
+                return "no_person", None, chosen_frame, summary
 
-            strong_single_owner = (
-                owner_hits == 1
-                and unknown_hits == 0
-                and best_owner_dist <= (threshold - 8.0)
-            )
-            if owner_hits >= 2 or strong_single_owner:
+            if decision == "owner":
                 summary = (
-                    f"owner verified ({owner_hits}/{frames_checked} frames, "
-                    f"thermal_hits={thermal_hits})"
+                    f"owner consensus ({owner_votes[best_name]}/{frames_checked} frames, "
+                    f"med={best_med:.1f}, unknown={unknown_votes}, thermal={thermal_hits})"
                 )
-                return True, True, best_owner_name, chosen_frame, summary
+                return "owner", best_name, chosen_frame, summary
 
+            total_owner = sum(owner_votes.values())
             summary = (
-                f"heat + person verified (thermal={thermal_hits}, person={person_hits}/{frames_checked}, "
-                f"faces={face_frames}, owner={owner_hits}, unknown={unknown_hits})"
+                f"heat + person verified (thermal={thermal_hits}, "
+                f"person={person_hits}/{frames_checked}, max_conf={max_person_conf:.2f}, "
+                f"faces={face_frames}, owner={total_owner}, unknown={unknown_votes}, "
+                f"blur={blur_frames})"
             )
-            return True, False, None, chosen_frame, summary
+            return "intruder", None, chosen_frame, summary
         finally:
             if picam2 is not None:
                 try:
@@ -492,25 +706,83 @@ class Firmware:
             if self.voice is not None and hasattr(self.voice, "resume"):
                 self.voice.resume()
 
-    def _check_face(self, frame, face_rec=None, person_boxes=None):
-        """Return (is_owner, name, distance, saw_face)."""
+    def _check_faces(
+        self,
+        frame,
+        face_rec=None,
+        person_boxes=None,
+        min_sharpness: float = 35.0,
+    ) -> tuple[str, str | None, float]:
+        """Inspect all faces inside YOLO person boxes with blur filtering.
+
+        Returns (outcome, name, distance) where outcome is one of:
+          "owner"   — at least one sharp face matched an enrolled identity
+          "unknown" — sharp face(s) seen, none matched an enrolled identity
+          "blur"    — face(s) detected, all rejected for motion blur
+          "none"    — no valid face detected
+        """
         rec = face_rec if face_rec is not None else self.face
         if rec is None:
-            return False, None, 999.0, False
+            return "none", None, 999.0
         try:
-            result = rec.recognize_largest_face(frame, person_boxes=person_boxes)
-            if result is None:
-                return False, None, 999.0, False
-            _box, _label, dist, name, is_match = result
-            return bool(is_match), name, float(dist), True
+            if hasattr(rec, "recognize_person_faces") and person_boxes is not None:
+                results = rec.recognize_person_faces(frame, person_boxes)
+            elif hasattr(rec, "recognize_largest_face"):
+                single = rec.recognize_largest_face(frame, person_boxes=person_boxes)
+                if single is None:
+                    results = []
+                else:
+                    box, label, dist, name, is_match = single
+                    results = [{
+                        "box": box,
+                        "label": label,
+                        "distance": float(dist),
+                        "name": name,
+                        "match": bool(is_match),
+                        "sharpness": 100.0,
+                    }]
+            else:
+                return "none", None, 999.0
         except Exception as e:
             print("[firmware] face check failed:", e)
-            return False, None, 999.0, False
+            return "none", None, 999.0
+
+        valid = [r for r in results if r.get("name") != "rejected"]
+        if not valid:
+            return "none", None, 999.0
+
+        sharp_owners = []
+        sharp_unknowns = []
+        saw_blur = False
+        for r in valid:
+            sharpness = float(r.get("sharpness", 100.0))
+            if sharpness < min_sharpness:
+                saw_blur = True
+                continue
+            dist = float(r.get("distance", 999.0))
+            if r.get("match"):
+                sharp_owners.append((dist, str(r.get("name") or "owner")))
+            else:
+                sharp_unknowns.append(dist)
+
+        if sharp_owners:
+            sharp_owners.sort(key=lambda item: item[0])
+            best_dist, best_name = sharp_owners[0]
+            return "owner", best_name, best_dist
+        if sharp_unknowns:
+            return "unknown", "unknown", min(sharp_unknowns)
+        if saw_blur:
+            return "blur", None, 999.0
+        return "none", None, 999.0
 
     # ------------------------------------------------------------------ alarm
     def _trigger_alarm(self, frame=None, source="intrusion", details="") -> None:
-        if self.state != State.ALARM:
-            self.state = State.ALARM
+        triggered = False
+        with self._state_lock:
+            if self.state != State.ALARM:
+                self.state = State.ALARM
+                triggered = True
+        if triggered:
             self._log("ALARM CONFIRMED (%s) %s" % (source, details))
             threading.Thread(target=self._run_alarm, daemon=True).start()
             if self._on_alarm:
@@ -518,16 +790,19 @@ class Firmware:
 
     def _run_alarm(self) -> None:
         deadline = time.monotonic() + self.alarm_duration
-        while time.monotonic() < deadline and self.state == State.ALARM:
+        while time.monotonic() < deadline and self.state == State.ALARM and not self._stop.is_set():
             if self.buzzer and self.buzzer_enabled:
                 self.buzzer.on()  # active-low: GPIO LOW = sound
             elif self.buzzer:
                 self.buzzer.off()
             self._toggle_led("red")
-            time.sleep(0.25)
+            time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
         self._silence_alarm()
         if self.state == State.ALARM:
             self._to_away()
+            if self._door_open():
+                self._log("door still OPEN after alarm -> resuming DOOR_WATCH")
+                self._on_door_open()
 
     def _silence_alarm(self) -> None:
         if self.buzzer:
@@ -591,8 +866,9 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description="RentSecure firmware daemon")
     ap.add_argument("--exit-delay", type=float, default=30.0)
-    ap.add_argument("--entry-delay", type=float, default=15.0)
-    ap.add_argument("--verify-window", type=float, default=8.0)
+    ap.add_argument("--entry-delay", type=float, default=0.0)
+    ap.add_argument("--verify-window", type=float, default=6.0)
+    ap.add_argument("--post-close-watch", type=float, default=12.0)
     ap.add_argument("--alarm-duration", type=float, default=60.0)
     args = ap.parse_args()
 
@@ -600,6 +876,7 @@ def main() -> None:
         exit_delay=args.exit_delay,
         entry_delay=args.entry_delay,
         verify_window=args.verify_window,
+        post_close_watch=args.post_close_watch,
         alarm_duration=args.alarm_duration,
     )
     try:

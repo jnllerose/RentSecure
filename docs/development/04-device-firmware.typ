@@ -12,20 +12,32 @@
 
 #image("diagrams/state-machine.png", width: 100%)
 
-== 2. Heat-First Privacy-Preserving Sensor Fusion
+== 2. Instant Heat-First `DOOR_WATCH` & Consensus Verification
 
 When `AWAY` mode is armed and the debounced reed switch opens (or is already
-open when exit delay ends), `firmware.py` runs a 15 s `ENTRY_DELAY` followed by
-two-stage verification:
-+ *Stage 1 — Thermal Gate (camera stays OFF):* polls AMG8833 at 4 Hz for up to
-  4 s. Requires `>= 2` hot frames (`>= 3` pixels at `>= ambient + 2.0 °C` and
-  `> 25.0 °C`, or `>= 2` pixels with peak `>= ambient + 3.0 °C` and `> 26.5 °C`).
-  If no heat is confirmed, logs non-intrusion silently without opening the camera.
-+ *Stage 2 — Multi-Frame Vision (only after heat confirmed):* pauses Voice SOS
-  to free Pi 4B CPU, opens OV5647, flushes 3 warmup frames, and evaluates up to
-  15 frames (~4–6 s). Applies IR/CLAHE normalization before YOLOv8n
-  (`person_conf = 0.26`), then runs CLAHE LBPH face recognition *strictly inside
-  the upper 70% of detected person boxes* (`threshold = 60.0`, `std >= 14.0`).
+open when the 30 s `EXIT_DELAY` ends), `firmware.py` begins verification
+*immediately at `t = 0 s`* (no 15 s blind wait) via two privacy-preserving
+stages:
++ *Stage 1 — Persistent `DOOR_WATCH` (camera stays OFF):* polls AMG8833 at 4 Hz
+  using a 6-sample (~1.5 s) sliding window (`>= 2/6` hot samples: `>= 3` pixels
+  at `>= ambient + 2.0 °C` and `> 25.0 °C`, or `>= 2` pixels with peak
+  `>= ambient + 3.0 °C` and `> 26.5 °C`). Stays active for the entire time the
+  door remains open (catching late/hesitant intruders) plus a *12 s post-close
+  tail* (catching quick-slip intruders who shut the door immediately). If the
+  door closes and stays cold for 12 s, logs non-intrusion silently without
+  opening the camera.
++ *Stage 2 — Sharpness-Gated Consensus Vision (only after heat confirmed):*
+  pauses Voice SOS to free Pi 4B CPU, opens OV5647, flushes 3 warmup frames,
+  and evaluates up to 15 frames (~5.5 s). Applies IR/CLAHE normalization before
+  YOLOv8n (`person_conf = 0.26`; single sprint frame `>= 0.55` also confirms a
+  person), inspects CLAHE LBPH inside *every* person box's upper 70%
+  (`threshold = 60.0`, `std >= 14.0`), and drops motion-blurred face crops
+  (Laplacian variance `< 35`). Clearing an owner requires per-identity consensus
+  (`>= 3` sharp matches with `0` unknowns and median `<= 56` fast-path; or
+  `>= 2` matches with `>= 65%` majority and median `<= 58`; or `1` unmistakable
+  match `<= 48` with `0` unknowns) — blocking lucky borderline frames from
+  clearing an intruder. Confirmed owners *auto-disarm to `HOME`* and sync via
+  `POST /api/device/mode`; unknown/hidden faces trigger an *immediate alarm*.
 
 #table(
   columns: (1.0fr, 1.0fr, 1.1fr, 1.3fr, 2.2fr),
@@ -33,10 +45,10 @@ two-stage verification:
   inset: 5pt,
   [*Reed*], [*Heat*], [*Person*], [*Face*], [*Result*],
   [Closed], [—], [—], [—], [Idle (camera OFF)],
-  [Open], [No], [Camera OFF], [—], [Non-intrusion: log only, stay silent],
-  [Open], [Yes], [No (\< 2 frames)], [—], [False alarm filtered: log only, silent],
-  [Open], [Yes], [Yes (≥ 2)], [Owner (≥ 2 or strong 1)], [Owner cleared: log only, return to AWAY],
-  [Open], [Yes], [Yes (≥ 2)], [Unknown / none], [ALARM: buzzer 60 s + red LED + snapshot + 8 s MP4 + Push + SMS escalation],
+  [Open → Closed], [No (12 s tail)], [Camera OFF], [—], [Non-intrusion: log only, return to AWAY],
+  [Open], [Yes (`>=2/6`)], [No], [—], [False alarm filtered: silent, resume `DOOR_WATCH` after 8 s cooldown],
+  [Open], [Yes (`>=2/6`)], [Yes], [Owner consensus], [Auto-disarm to `HOME` + sync `POST /api/device/mode`],
+  [Open], [Yes (`>=2/6`)], [Yes (or sprint `>=0.55`)], [Unknown / masked / split], [Instant ALARM (`0 s` extra wait): buzzer 60 s + red LED + snapshot + 8 s MP4 + Push + SMS],
 )
 
 == 3. IR Camera Color-Profile Handling & Face Dataset Sizing

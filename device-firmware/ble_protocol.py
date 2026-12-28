@@ -119,7 +119,11 @@ class BleCommandHandler:
         thermal_ok = False
         if self.firmware is not None:
             val = getattr(self.firmware.state, "value", "home")
-            mode = "Away" if val in ("away", "exit_delay", "entry_delay", "verifying", "alarm") else "Home"
+            mode = (
+                "Away"
+                if val in ("away", "exit_delay", "entry_delay", "door_watch", "verifying", "alarm")
+                else "Home"
+            )
             door_open = bool(self.firmware.door_open)
             thermal_ok = self.firmware.thermal_addr is not None
 
@@ -237,9 +241,15 @@ class BleCommandHandler:
                 return {"ok": False, "id": req_id, "cmd": cmd, "error": "invalid_mode"}
             if self.firmware is not None:
                 if mode == "Away":
-                    self.firmware.arm()
+                    try:
+                        self.firmware.arm(notify_mode_change=True)
+                    except TypeError:
+                        self.firmware.arm()
                 else:
-                    self.firmware.disarm()
+                    try:
+                        self.firmware.disarm(notify_mode_change=True)
+                    except TypeError:
+                        self.firmware.disarm()
             return {"ok": True, "id": req_id, "cmd": cmd, "data": self.get_status()}
 
         if cmd == "test_buzzer":

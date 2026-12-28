@@ -17,8 +17,9 @@ def main():
         help="backend base URL (default: API_BASE_URL env or http://localhost:8000)",
     )
     ap.add_argument("--exit-delay", type=float, default=30.0)
-    ap.add_argument("--entry-delay", type=float, default=15.0)
-    ap.add_argument("--verify-window", type=float, default=8.0)
+    ap.add_argument("--entry-delay", type=float, default=0.0)
+    ap.add_argument("--verify-window", type=float, default=6.0)
+    ap.add_argument("--post-close-watch", type=float, default=12.0)
     ap.add_argument("--alarm-duration", type=float, default=60.0)
     ap.add_argument("--with-gsm", action="store_true", help="enable GSM SMS alerts")
     ap.add_argument("--with-media", action="store_true", help="enable snapshot/video capture")
@@ -48,6 +49,7 @@ def main():
         exit_delay=args.exit_delay,
         entry_delay=args.entry_delay,
         verify_window=args.verify_window,
+        post_close_watch=args.post_close_watch,
         alarm_duration=args.alarm_duration,
     )
     cloud = None

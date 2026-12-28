@@ -153,6 +153,26 @@ def report_door_status(request: Request, payload: DoorStatusIn, db: Session = De
 
 
 @router.post(
+    "/device/mode",
+    response_model=ModeOut,
+    dependencies=[Depends(require_device)],
+)
+@limiter.limit("120/minute")
+def device_set_mode(request: Request, payload: ModeUpdate, db: Session = Depends(get_db)):
+    """Device pushes a local mode change (e.g. owner face auto-disarm or BLE toggle)."""
+    if payload.mode not in ("Home", "Away"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="mode must be 'Home' or 'Away'",
+        )
+    state = _get_or_create_state(db)
+    state.last_seen = datetime.now(timezone.utc).isoformat()
+    state.mode = payload.mode
+    db.commit()
+    return ModeOut(mode=state.mode)
+
+
+@router.post(
     "/device/events",
     response_model=EventOut,
     status_code=status.HTTP_201_CREATED,

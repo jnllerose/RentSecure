@@ -1,6 +1,7 @@
 sequenceDiagram
     participant D as Device (Pi)
     participant B as Backend (AWS)
+    D->>B: POST /api/device/mode (local Home/Away sync on auto-disarm or BLE)
     D->>B: POST /api/device/heartbeat (firmware, door_open)
     Note over B: update last_seen, door_open, read mode
     B-->>D: { mode: "Home" | "Away" }

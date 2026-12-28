@@ -61,6 +61,9 @@ class CloudSync:
         self._door_lock = threading.Lock()
         self._pending_door = None
         self._door_signal = threading.Event()
+        self._mode_lock = threading.Lock()
+        self._pending_mode = None
+        self._mode_signal = threading.Event()
 
     def attach(self, firmware):
         """Wire cloud sync into a Firmware instance (sets its event hooks)."""
@@ -75,6 +78,13 @@ class CloudSync:
                 self._pending_door = bool(is_open)
             self._door_signal.set()
 
+        def on_mode_change(mode):
+            if mode not in ("Home", "Away"):
+                return
+            with self._mode_lock:
+                self._pending_mode = mode
+            self._mode_signal.set()
+
         def on_alarm(state):
             threading.Thread(
                 target=self._handle_alarm, args=(state or {},), daemon=True
@@ -83,6 +93,7 @@ class CloudSync:
         firmware._on_event = on_event
         firmware._on_alarm = on_alarm
         firmware._on_door_change = on_door_change
+        firmware._on_mode_change = on_mode_change
         self._firmware = firmware
         return self
 
@@ -256,6 +267,7 @@ class CloudSync:
         self._sync_config()
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         threading.Thread(target=self._door_loop, daemon=True).start()
+        threading.Thread(target=self._mode_loop, daemon=True).start()
         threading.Thread(target=self._config_loop, daemon=True).start()
         threading.Thread(target=self._flush_loop, daemon=True).start()
         threading.Thread(target=self._ota_loop, daemon=True).start()
@@ -334,6 +346,35 @@ class CloudSync:
                     self.client.send_door_status(door_open)
                 except Exception as e:
                     print("[cloud] door status error:", e)
+
+    def _flush_pending_mode(self) -> bool:
+        """Push any pending local mode change to backend before reading remote mode.
+
+        Returns True when no unsynced local mode remains.
+        """
+        with self._mode_lock:
+            pending = self._pending_mode
+        if pending is None:
+            return True
+        try:
+            ok, _body = self.client.set_device_mode(pending)
+        except Exception as e:
+            print("[cloud] mode sync error:", e)
+            return False
+        if not ok:
+            return False
+        with self._mode_lock:
+            if self._pending_mode == pending:
+                self._pending_mode = None
+            return self._pending_mode is None
+
+    def _mode_loop(self):
+        while not self._stop.is_set():
+            self._mode_signal.wait(timeout=1.0)
+            if self._stop.is_set():
+                break
+            self._mode_signal.clear()
+            self._flush_pending_mode()
 
     def _face_command_loop(self):
         preview_thread = None
@@ -509,13 +550,16 @@ class CloudSync:
     def _heartbeat_loop(self):
         while not self._stop.is_set():
             try:
+                mode_synced = self._flush_pending_mode()
                 door_open = (
                     self._firmware.door_open if self._firmware is not None else None
                 )
                 ok, body = self.client.heartbeat(self.firmware, door_open=door_open)
                 if ok:
                     mark_paired(True)
-                    if self._firmware is not None:
+                    with self._mode_lock:
+                        has_pending = self._pending_mode is not None
+                    if self._firmware is not None and mode_synced and not has_pending:
                         self._apply_mode(body)
             except Exception as e:
                 print("[cloud] heartbeat error:", e)
@@ -565,6 +609,7 @@ class CloudSync:
         self._preview_stop.set()
         self._stop.set()
         self._door_signal.set()
+        self._mode_signal.set()
         if self.gsm is not None:
             try:
                 self.gsm.close()

@@ -1,15 +1,14 @@
 flowchart TD
-    A["Door opens (reed switch)"] --> B["ENTRY_DELAY (15s)"]
-    B --> C["VERIFYING Stage 1: AMG8833 Heat Gate<br/>(Camera stays OFF)"]
-    C --> D{"Sustained heat<br/>(>=2 hot frames)?"}
-    D -->|"no"| E["Non-intrusion: log only,<br/>camera never opens"]
-    D -->|"yes"| F["Stage 2: Pause Voice · Open OV5647<br/>IR/CLAHE + Multi-frame YOLO + LBPH"]
-    F --> G{"Person verified<br/>(>=2 frames)?"}
-    G -->|"no"| H["False alarm filtered<br/>(log only, stay silent)"]
-    G -->|"yes"| I{"Enrolled face match<br/>inside person box?"}
-    I -->|"owner"| J["Owner cleared: log only,<br/>stay silent"]
-    I -->|"unknown / none"| K["INTRUSION CONFIRMED (ALARM)"]
-    K --> L["Buzzer 60s + blink Red LED"]
-    K --> M["Snapshot + 8s MP4 clip<br/>-> Backend -> App Video"]
-    K --> N["Expo Push + Live WS Alert"]
-    K --> O["Primary SMS -> 30s ack wait<br/>('I'm safe' / 'OK') -> Escalate <=4"]
+    A["Door opens while AWAY (t=0s)"] --> B["Stage 1: DOOR_WATCH (Camera OFF)<br/>AMG8833 4 Hz · persistent while open + 12s post-close tail"]
+    B --> C{"Sliding heat hit<br/>(>=2 of last 6 samples)?"}
+    C -->|"door closed + 12s cold"| D["Non-intrusion: log only,<br/>camera never opens -> AWAY"]
+    C -->|"yes (heat confirmed)"| E["Stage 2: Pause Voice · Open OV5647<br/>IR/CLAHE YOLO + Blur-filtered Consensus LBPH"]
+    E --> F{"Person verified?<br/>(>=2 frames or sprint >=0.55)"}
+    F -->|"no"| G["False alarm filtered (silent)<br/>-> DOOR_WATCH (8s cooldown)"]
+    F -->|"yes"| H{"Sharp owner consensus?<br/>(>=65% majority & margin)"}
+    H -->|"owner verified"| I["Auto-disarm -> HOME<br/>+ POST /api/device/mode"]
+    H -->|"unknown / hidden"| J["INTRUSION CONFIRMED (Instant ALARM)"]
+    J --> K["Buzzer 60s + blink Red LED"]
+    J --> L["Snapshot + 8s MP4 clip<br/>-> Backend -> App Video"]
+    J --> M["Expo Push + Live WS Alert"]
+    J --> N["Primary SMS -> 30s ack wait<br/>('I'm safe' / 'OK') -> Escalate <=4"]
