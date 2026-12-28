@@ -1,9 +1,14 @@
 flowchart TD
-    A["Power on Pi"] --> B["AP 'RentSecure-Setup' + portal"]
-    B --> C["phone connects to AP"]
-    C --> D["configure Wi-Fi"]
-    C --> E["scan pairing QR"]
-    E --> F["app → Register device"]
-    F --> G["enroll face (capture + train)"]
-    G --> H["Devices tab: 'Face trained'"]
-    H --> I["add contacts → arm (Away)"]
+    subgraph P1["1. Pair & Connect (BLE)"]
+        direction LR
+        A["Power on Pi<br/>(5V 3A UPS GPIO)"] --> B["Pi advertises BLE<br/>'RentSecure-XXXX'"]
+        B --> C["App -> BLE Control<br/>Scan & Connect"]
+        C --> D["1-Tap BLE Pair<br/>(saves secret)"]
+    end
+    subgraph P2["2. Configure & Arm"]
+        direction LR
+        E["Wi-Fi Manager via BLE<br/>-> nmcli connect"] --> F["Enroll face (LAN/Cloud)<br/>50 frames -> name -> LBPH"]
+        F --> G["Add <=5 emergency<br/>contacts (auto-synced)"]
+        G --> H["Arm Away<br/>(online or via BLE)"]
+    end
+    P1 --> P2

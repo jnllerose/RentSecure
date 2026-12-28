@@ -1,10 +1,9 @@
 flowchart TD
-    A["Boot"] --> B{"associated to Wi-Fi?"}
-    B -->|"no"| C["start AP 'RentSecure-Setup'"]
-    C --> D["serve portal :8081"]
-    D --> E["Wi-Fi form + pairing QR"]
-    E --> F["phone configures Wi-Fi"]
-    F --> G["app scans QR → fills identity"]
-    G --> H["release AP → nmcli connect"]
-    H --> I["associated → stop AP/portal"]
-    B -->|"yes"| J["normal operation"]
+    A["Wi-Fi Setup Needed"] --> B{"Primary: BLE Control Panel"}
+    B -->|"App connects via BLE"| C["wifi_scan -> select SSID + password"]
+    C --> D["wifi_connect -> nmcli connects wlan0"]
+    D --> E["Pi returns LAN IP over BLE"]
+    A --> F{"Fallback: No Wi-Fi at boot (45s grace)"}
+    F -->|"Unassociated"| G["setup_ap.py starts hostapd + authoritative dnsmasq"]
+    G --> H["Phone joins 'RentSecure-Setup' -> :8081 portal"]
+    H --> I["Configure Wi-Fi -> release AP -> nmcli connect"]

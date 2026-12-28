@@ -4,63 +4,53 @@
 #show raw: set text(font: "DejaVu Sans Mono", size: 8pt)
 
 #align(center)[
-  #text(size: 17pt, weight: "bold")[RentSecure — Security Model]
+  #text(size: 17pt, weight: "bold")[RentSecure — Security & Privacy Model]
 ]
 #v(1em)
 
-== 1. Authentication
+== 1. Authentication Across All Channels
 
 #table(
-  columns: (1.8fr, 3.2fr),
+  columns: (1.6fr, 3.4fr),
   stroke: 0.6pt,
   inset: 6pt,
-  [*Actor*], [*Mechanism*],
-  [User (app)], [JWT access token (HS256, 30 min) + opaque refresh token (30 days, rotated on use, revoked on logout). Passwords hashed with argon2.],
-  [Device (Pi)], [Per-device `device_id` + `secret` sent as `X-Device-Id` / `X-Device-Key`; the secret is argon2-hashed at rest. No shared API key.],
+  [*Channel*], [*Mechanism*],
+  [App → Backend], [JWT HS256 access token + rotated opaque refresh token (SHA-256 hashed in DB, revoked on logout). Passwords hashed with Argon2. `/metrics` and all user APIs require JWT.],
+  [Device → Backend], [Per-device `device_id` + `secret` (`X-Device-Id` / `X-Device-Key`), Argon2-hashed in `devices`. Stored on Pi in `.device_identity.json` (`0600`).],
+  [App → Device (BLE)], [Once paired, `PAIR_INFO` locks out reads (`already_paired`) and every `CONTROL` write (`set_mode`, `wifi_connect`, `start_lan_preview`, `factory_reset`) requires an HMAC-SHA256 signature over a rotating single-use nonce (`HMAC(secret, nonce:cmd)`).],
+  [App → Device (LAN)], [Local LAN face server (`:8081`) requires a short-lived random token (`15 min` TTL) minted over authenticated BLE (`start_lan_preview`) and revoked on stop/reset, blocking shared boarding-house Wi-Fi peers.],
 )
 
-== 2. Secrets & config
+== 2. Secrets, Rate Limits & Media Access
 
-- `JWT_SECRET` must be 32+ characters — enforced at startup by
-  `validate_security()` (fails fast otherwise).
-- Secrets live in `.env` (gitignored) and are never committed or logged.
-- Device identity is stored in `.device_identity.json` with `0600` permissions.
-- Refresh tokens are SHA-256 hashed in the database (the raw token is shown once).
+- `JWT_SECRET` (≥32 chars) enforced at startup by `validate_security()`.
+- `slowapi` rate limits protect `/api/auth/*` (`5–60/min`) and device routes
+  (`30–300/min`).
+- Event snapshots and 8 s `.mp4` clips are scoped to `users/{user_id}/...`;
+  when S3 is not configured, `GET /api/uploads/file` enforces HMAC-SHA256
+  expiring signatures (`verify_local_signature`) and path-traversal checks.
+- All database queries use parameterized SQLAlchemy ORM calls.
 
-== 3. Rate limiting (`slowapi`)
+== 3. Privacy by Design & Ownership Transfer
 
-#table(
-  columns: (2.4fr, 1.6fr),
-  stroke: 0.6pt,
-  inset: 5pt,
-  [*Endpoint*], [*Limit*],
-  [register], [5 / minute],
-  [login / refresh / logout], [10–60 / minute],
-  [device heartbeat], [120 / minute],
-  [device events], [60 / minute],
-  [device media presign / events batch], [30 / minute],
-)
+- *Camera idle by default:* OV5647 stays OFF during idle and even during door
+  openings until AMG8833 confirms human heat; snapshots and 8 s clips are
+  captured only on confirmed intrusion.
+- *On-device face privacy:* Face training (`train_on_device.py`) runs locally on
+  the Pi without uploading raw face datasets to the cloud.
+- *History-preserving ownership transfer:* Triggering `factory_reset` over
+  authenticated BLE wipes `.device_identity.json`, `.synced_config.json`,
+  `training/`, `models/face_*`, `offline_queue.db`, and `snapshots/` on the Pi
+  while provisioning a fresh unpaired identity. On AWS, `POST /api/devices/{id}/transfer`
+  removes the device binding and clears `device_state`, *keeping the previous
+  owner's `broadcasts_events` history intact* and strictly isolated from the
+  next owner.
 
-== 4. Data protection
+== 4. Physical & Electrical Safety (5 V 3 A UPS via GPIO)
 
-- *SQL injection* — all persistence uses the SQLAlchemy ORM (parameterized).
-- *Media* — S3 objects are private; access is via short-lived presigned URLs
-  scoped to the owning user's prefix (`users/{user_id}/...`).
-- *Input validation* — phone numbers (7–15 digits), password length (8+),
-  filename sanitization on uploads (basename only).
-- *CORS* — configurable via `CORS_ORIGINS` (default `*` for dev).
-
-== 5. Privacy by design
-
-- Camera runs only during verification; snapshots/video only on a confirmed
-  intrusion.
-- On-device face enrollment keeps face images on the Pi (no cloud upload);
-  the cloud path is optional.
-- Ownership transfer wipes the device's identity, face data, queue, and
-  snapshots (`reset.py`) — shared models (YOLO, Haar) are preserved.
-
-== 6. Threat notes (future)
-
-- TLS everywhere (device → Lightsail, app → Lightsail) via nginx + certbot.
-- Optional: certificate pinning on the device, account lockout, audit logging,
-  two-factor auth, and S3 object auto-expiry.
+- Because GPIO 5 V powering bypasses USB-C protection, `WIRING.md` mandates
+  multimeter verification (`4.95–5.15 V`), a 3 A fuse + optional 5.6 V TVS
+  diode, a star power rail directly feeding the A7670C GSM module, and never
+  connecting USB-C simultaneously.
+- No reed-magnet factory reset trigger is enabled, preventing accidental or
+  unauthorized resets from normal door operation.

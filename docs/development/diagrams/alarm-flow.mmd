@@ -1,13 +1,15 @@
 flowchart TD
-    A["Door opens (reed)"] --> B["ENTRY_DELAY"]
-    B --> C["VERIFYING"]
-    C --> D{"heat + person?"}
-    D -->|"no"| E["log only<br/>(filtered)"]
-    D -->|"yes"| F["capture + LBPH face match"]
-    F --> G{"face?"}
-    G -->|"owner"| H["log / stay disarmed"]
-    G -->|"unknown"| I["ALARM"]
-    I --> J["buzzer 60s + red LED"]
-    I --> K["snapshot/video → S3"]
-    I --> L["SMS escalation ≤5"]
-    I --> M["event → backend → app"]
+    A["Door opens (reed switch)"] --> B["ENTRY_DELAY (15s)"]
+    B --> C["VERIFYING Stage 1: AMG8833 Heat Gate<br/>(Camera stays OFF)"]
+    C --> D{"Sustained heat<br/>(>=2 hot frames)?"}
+    D -->|"no"| E["Non-intrusion: log only,<br/>camera never opens"]
+    D -->|"yes"| F["Stage 2: Pause Voice · Open OV5647<br/>IR/CLAHE + Multi-frame YOLO + LBPH"]
+    F --> G{"Person verified<br/>(>=2 frames)?"}
+    G -->|"no"| H["False alarm filtered<br/>(log only, stay silent)"]
+    G -->|"yes"| I{"Enrolled face match<br/>inside person box?"}
+    I -->|"owner"| J["Owner cleared: log only,<br/>stay silent"]
+    I -->|"unknown / none"| K["INTRUSION CONFIRMED (ALARM)"]
+    K --> L["Buzzer 60s + blink Red LED"]
+    K --> M["Snapshot + 8s MP4 clip<br/>-> Backend -> App Video"]
+    K --> N["Expo Push + Live WS Alert"]
+    K --> O["Primary SMS -> 30s ack wait<br/>('I'm safe' / 'OK') -> Escalate <=4"]

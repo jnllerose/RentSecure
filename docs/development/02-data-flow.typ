@@ -8,35 +8,41 @@
 ]
 #v(1em)
 
-== 1. Direction of traffic
+== 1. Direction of Traffic
 
 #table(
   columns: (1.6fr, 3.4fr),
   stroke: 0.6pt,
   inset: 6pt,
   [*Flow*], [*Payload*],
-  [Device → Backend], [heartbeat (firmware, 30 s), events (intrusion / voice SOS / status), events/batch (offline flush), media presign → S3, face status, face images, face-model download],
-  [Backend → Device], [security mode (Home/Away) returned by heartbeat, firmware (OTA) pointer],
-  [App → Backend], [auth tokens, devices (register/list/remove), events, contacts, settings, mode, media download, face status],
-  [Backend → App], [JWT tokens, events + snapshots, device/face status, presigned media URLs],
+  [Device → Backend], [Heartbeat (`firmware`, `door_open`, every 30 s), instant door edge (`POST /api/device/door`), events + snapshot/8 s MP4 upload (`POST /api/device/events`, `PATCH .../events/{id}`, `events/batch`), face status + `registered_faces` list, raw JPEG face preview frames],
+  [Backend → Device], [Desired security mode (`Home` / `Away`), synced contacts (≤5) & settings (`GET /api/device/config` every 60 s), app `"I'm safe"` event ack status, face enrollment commands (`pending`/`capturing`/`training`/`delete_face`), OTA metadata],
+  [App ↔ Backend], [JWT auth, devices & ownership transfer, per-user events + `"I'm safe"` ack, contacts, settings, mode, device/door status, presigned/signed media URLs, Expo push tokens, WebSockets (`/api/events/ws`, `/api/face-preview/ws`)],
+  [App ↔ Device (Local)], [BLE GATT (`STATUS`, `PAIR_INFO`, HMAC-signed `CONTROL`, chunked `RESPONSE`) for pairing, Wi-Fi setup, offline Home/Away, buzzer test, factory reset; BLE-token-authenticated LAN HTTP/WS (`:8081`) for offline face registration],
+  [Device → Cellular], [A7670C 4G LTE SMS alert to primary contact, inbound `"OK"` reply polling, and 30 s escalation to remaining contacts],
 )
 
-== 2. Alarm / intrusion flow
+#pagebreak()
+== 2. Alarm / Intrusion Flow (Heat-First + 8 s Clip + Escalation)
 
-#image("diagrams/alarm-flow.png", width: 100%)
+#align(center)[#image("diagrams/alarm-flow.png", height: 22cm)]
 
-== 3. Heartbeat and mode sync
+#pagebreak()
+== 3. Heartbeat, Live Door & Config Sync
 
-#image("diagrams/heartbeat.png", width: 100%)
+#align(center)[#image("diagrams/heartbeat.png", width: 95%)]
 
-== 4. Offline queue (no internet)
+#v(1em)
+== 4. Guided Face Enrollment (Online WS & Offline LAN WS)
 
-#image("diagrams/offline-queue.png", width: 100%)
+#align(center)[#image("diagrams/face-enrollment.png", width: 95%)]
 
-== 5. Face enrollment (two paths)
+#pagebreak()
+== 5. Offline Queue (No Internet)
 
-#image("diagrams/face-enrollment.png", width: 100%)
+#align(center)[#image("diagrams/offline-queue.png", height: 21.5cm)]
 
-== 6. Wi-Fi provisioning + QR pairing
+#pagebreak()
+== 6. Wi-Fi Provisioning (BLE Primary + Setup AP Fallback)
 
-#image("diagrams/wifi-provisioning.png", width: 100%)
+#align(center)[#image("diagrams/wifi-provisioning.png", height: 21cm)]

@@ -1,6 +1,7 @@
 flowchart TD
-    A["Old renter: Devices → Remove"] --> B["DELETE /api/devices/{id}"]
-    B --> C["Device: python3 reset.py"]
-    C --> D["wipes identity, face model,<br/>queue, training (keeps YOLO/Haar)"]
-    D --> E["hand device to new renter"]
-    E --> F["new renter re-runs onboarding<br/>(Wi-Fi → QR → face)"]
+    A["Current owner opens BLE Control Panel"] --> B["Tap 'Transfer Ownership / Factory Reset'"]
+    B --> C["HMAC-signed BLE factory_reset"]
+    B --> D["POST /api/devices/{id}/transfer"]
+    C --> E["Pi wipes local identity, faces, queue,<br/>snapshots & config; provisions fresh unpaired ID"]
+    D --> F["Backend unbinds device & clears mode/door<br/>(Owner's BroadcastEvents history PRESERVED)"]
+    E --> G["New buyer scans BLE & pairs fresh<br/>(isolated empty history)"]

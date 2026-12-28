@@ -1,9 +1,9 @@
 flowchart TD
-    A["event + snapshot captured"] --> B{"send_event ok?"}
-    B -->|"yes"| C["sent to backend"]
-    B -->|"no (offline)"| D["SQLite pending_events<br/>(event + media_path)"]
-    D --> E["connectivity returns"]
-    E --> F["upload media (presign → S3)"]
-    F --> G["POST /api/device/events/batch"]
-    G --> H["backend inserts all"]
-    H --> I["delete queue rows"]
+    A["Alarm: snapshot + 8s MP4 clip captured"] --> B{"Backend reachable?"}
+    B -->|"yes"| C["Upload media (S3 or local fallback)<br/>POST /api/device/events + PATCH video_url"]
+    B -->|"no (offline)"| D["SQLite pending_events<br/>(event + media_path + video_path)"]
+    D --> E["GSM SMS still dispatches over 4G LTE"]
+    D --> F["Connectivity returns"]
+    F --> G["Upload queued snapshot & MP4"]
+    G --> H["POST /api/device/events/batch"]
+    H --> I["Delete flushed queue rows"]

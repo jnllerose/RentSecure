@@ -4,62 +4,100 @@
 #show raw: set text(font: "DejaVu Sans Mono", size: 8pt)
 
 #align(center)[
-  #text(size: 17pt, weight: "bold")[RentSecure — Device Firmware]
+  #text(size: 17pt, weight: "bold")[RentSecure — Device Firmware & Hardware Guide]
 ]
 #v(1em)
 
-== 1. State machine
+== 1. State Machine
 
 #image("diagrams/state-machine.png", width: 100%)
 
-== 2. Trigger logic (sensor fusion)
+== 2. Heat-First Privacy-Preserving Sensor Fusion
 
-The truth table combines the reed switch, thermal array, and person detector,
-then adds face recognition to separate owner from intruder.
+When `AWAY` mode is armed and the debounced reed switch opens (or is already
+open when exit delay ends), `firmware.py` runs a 15 s `ENTRY_DELAY` followed by
+two-stage verification:
++ *Stage 1 — Thermal Gate (camera stays OFF):* polls AMG8833 at 4 Hz for up to
+  4 s. Requires `>= 2` hot frames (`>= 3` pixels at `>= ambient + 2.0 °C` and
+  `> 25.0 °C`, or `>= 2` pixels with peak `>= ambient + 3.0 °C` and `> 26.5 °C`).
+  If no heat is confirmed, logs non-intrusion silently without opening the camera.
++ *Stage 2 — Multi-Frame Vision (only after heat confirmed):* pauses Voice SOS
+  to free Pi 4B CPU, opens OV5647, flushes 3 warmup frames, and evaluates up to
+  15 frames (~4–6 s). Applies IR/CLAHE normalization before YOLOv8n
+  (`person_conf = 0.26`), then runs CLAHE LBPH face recognition *strictly inside
+  the upper 70% of detected person boxes* (`threshold = 60.0`, `std >= 14.0`).
 
 #table(
-  columns: (1.2fr, 1.2fr, 1.2fr, 1.6fr, 1.8fr),
+  columns: (1.0fr, 1.0fr, 1.1fr, 1.3fr, 2.2fr),
   stroke: 0.6pt,
   inset: 5pt,
   [*Reed*], [*Heat*], [*Person*], [*Face*], [*Result*],
-  [Closed], [—], [—], [—], [Idle],
-  [Open], [No], [No], [—], [Log only],
-  [Open], [Yes], [No], [—], [Filtered (false alarm)],
-  [Open], [Yes], [Yes], [Owner], [Log / stay disarmed],
-  [Open], [Yes], [Yes], [Unknown], [Intrusion (alarm)],
+  [Closed], [—], [—], [—], [Idle (camera OFF)],
+  [Open], [No], [Camera OFF], [—], [Non-intrusion: log only, stay silent],
+  [Open], [Yes], [No (\< 2 frames)], [—], [False alarm filtered: log only, silent],
+  [Open], [Yes], [Yes (≥ 2)], [Owner (≥ 2 or strong 1)], [Owner cleared: log only, return to AWAY],
+  [Open], [Yes], [Yes (≥ 2)], [Unknown / none], [ALARM: buzzer 60 s + red LED + snapshot + 8 s MP4 + Push + SMS escalation],
 )
 
-== 3. Sensors and pinout
+== 3. IR Camera Color-Profile Handling & Face Dataset Sizing
+
+- *IR vs. visible color shift:* OV5647 night-vision cameras shift between daytime
+  RGB, twilight magenta/purple IR-cut leak, and dark IR-LED monochrome.
+  `preprocess_for_yolo()` detects low luma (`< 75`), magenta cast
+  (`(R+B)/2 - G > 18`), or low saturation (`S < 28`) and feeds CLAHE-normalized
+  grayscale-BGR into YOLOv8n, preserving daytime RGB untouched.
+- *LBPH illumination invariance & wall rejection:* Both training
+  (`train_on_device.py`, `train_face.py`) and inference (`models.py`) use local
+  *CLAHE* (`clipLimit=2.0, tileGridSize=(8,8)`) + 3×3 Gaussian blur instead of
+  global `equalizeHist()`, preventing IR forehead glare from skewing histograms.
+  Gating Haar (`minNeighbors=7`, `minSize=65×65`, `std >= 14.0`) inside YOLO
+  `person` boxes prevents bare walls from ever matching a registered face.
+- *Research-backed training count:* Published LBPH benchmarks on Raspberry Pi
+  (Ahonen et al., 2006; LRD100/LRD200 Pi studies) identify *30–50 diverse raw
+  images per subject* (across 5 head poses and normal/dim lighting) as the
+  accuracy-vs-RAM sweet spot—below 10 images accuracy degrades sharply, while
+  beyond 100 images yields < 2–3% gain at 2×–4× model bloat. RentSecure captures
+  *50 raw frames* (`max_duration = 35 s`) and applies horizontal-flip
+  augmentation (*100 samples/person*, capped at 60 raw per person).
+
+== 4. Voice SOS Reliability & Keywords
+
+- Prefers lightweight offline *Vosk* (~60–100 MB RAM) when
+  `models/vosk-model-small-en-us-0.15` is present; falls back to *Whisper*
+  `tiny.en` (int8, 2 threads, `condition_on_previous_text=False`,
+  `no_speech_threshold=0.6`, keyword prompt, and impulse noise rejection).
+- *Keywords:* `help me`, `emergency`, `call police`, `intruder`, `please help`,
+  and `help` (single-word `help` requires final Vosk utterance confirmation to
+  prevent false triggers on words like `"hello"` or `"held"`). Cooldown: 15 s.
+
+== 5. Power & Sensor Wiring (5 V 3 A UPS via GPIO Bus)
+
+The Pi 4B is powered by an external *5 V, 3 A UPS* through a star 5 V/GND power
+bus feeding Pi Pins 2 & 4 (`5V`) and Pins 6 & 39 (`GND`) with 20 AWG wire
+(recommended: 3 A fuse + 5.6 V TVS diode; *never* plug USB-C simultaneously;
+verify 4.95–5.15 V before powering). Full pinout and multimeter checklist are in
+`device-firmware/WIRING.md`.
 
 #table(
-  columns: (1.6fr, 3.4fr),
+  columns: (1.5fr, 3.5fr),
   stroke: 0.6pt,
-  inset: 6pt,
-  [*Sensor*], [*Connection*],
-  [Reed switch], [GPIO 4 (pin 7), normally-open, internal pull-up; door closed = LOW],
-  [AMG8833 thermal], [I2C bus 1 (0x69), 8×8 grid; INT on pin 22 / unplugged],
-  [OV5647 camera], [CSI, 640×480; IR night-vision filter toggle in dashboard],
-  [INMP441 mic], [I2S (`googlevoicehat` overlay), SD on pin 38 / GPIO 20],
-  [GSM A7670C], [UART `/dev/serial0` @ 115200, 1.8 V UART (level-shift)],
-  [Buzzer], [GPIO 24 (pin 18), active-LOW (drive LOW to sound)],
-  [LEDs], [Red 5 / Green 23 / Yellow 27, common cathode → GND],
+  inset: 5pt,
+  [*Component*], [*Connection*],
+  [5 V 3 A UPS], [Star 5 V bus (20 AWG) → Pi Pins 2 & 4 (`5V`), Pins 6 & 39 (`GND`); no USB-C; no fuel gauge],
+  [A7670C GSM], [Direct from 5 V UPS bus (+ 470–1000 µF & 100 nF caps), common GND; UART `/dev/serial0` @ 115200 (Pins 8/10)],
+  [AMG8833 thermal], [I2C bus 1 (`0x69`/`0x68`), SDA Pin 3 / SCL Pin 5; `VIN` via onboard 3.3 V LDO; `INT` Pin 22 or unplugged],
+  [OV5647 IR camera], [CSI ribbon (`camera_auto_detect=0`, `dtoverlay=ov5647`), 640×480],
+  [Reed switch (NO)], [GPIO 4 (Pin 7) + 10 kΩ pull-up / 1 kΩ series to GND (closed = LOW, open/cut = HIGH)],
+  [INMP441 mic], [I2S (`googlevoicehat` overlay), 3.3 V Pin 17, SCK Pin 12, WS Pin 35, SD Pin 38 (`GPIO 20`), L/R GND],
+  [Buzzer & LEDs], [Buzzer active-LOW GPIO 24 (Pin 18); LEDs Red GPIO 5 (Pin 29), Green GPIO 23 (Pin 16), Yellow GPIO 27 (Pin 13) + 220 Ω],
 )
 
-== 4. On-board models (inference only)
+== 6. Services & Diagnostics
 
-#table(
-  columns: (1.8fr, 3.2fr),
-  stroke: 0.6pt,
-  inset: 6pt,
-  [*Model*], [*Details*],
-  [Person detection], [YOLOv8n exported to NCNN (`yolov8n_ncnn_model`), ~40 MB RAM, 2 threads],
-  [Face recognition], [OpenCV LBPH (`face_recognizer.yml` + `face_labels.json`), threshold 75],
-  [Face detection], [Haar cascade (`haarcascade_frontalface_default.xml`)],
-  [Voice SOS], [Whisper `tiny.en` via faster-whisper (int8), Vosk optional],
-)
-
-== 5. Background services
-
-- `rentsecure.service` — the firmware daemon (`run.py`).
-- `rentsecure-setup.service` — the setup-mode watcher (`setup_ap.py`), which
-  broadcasts the AP + portal when the Pi is not associated to Wi-Fi.
+- `rentsecure.service` — runs `run.py --with-media --with-gsm` with
+  `OMP_NUM_THREADS=2`, `OPENBLAS_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, starting
+  `Firmware`, `CloudSync`, `LocalLanServer` (`:8081`), and `BleServer` (BlueZ).
+- `rentsecure-setup.service` — runs `setup_ap.py` as fallback Wi-Fi AP when
+  unassociated.
+- `debug_flow.py` — standalone browser/terminal debugger (`:8085`) showing live
+  annotated YOLO/LBPH video, 8×8 thermal heatmap, reed state, and trace logs.

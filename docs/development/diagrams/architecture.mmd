@@ -1,12 +1,15 @@
 flowchart TB
-    App["Mobile App (Expo)<br/>React Native"]
-    Backend["Backend (FastAPI)<br/>AWS Lightsail"]
-    Device["Device (Raspberry Pi 4B)"]
+    App["Mobile App (Expo Dev Build)<br/>BLE · LAN WS · Push"]
+    Backend["Backend (FastAPI)<br/>AWS VPS"]
+    Device["Device (Raspberry Pi 4B 2GB)<br/>5V 3A UPS via GPIO"]
     DB[("PostgreSQL")]
-    S3[("S3 media")]
+    Media[("S3 or Local Media")]
+    GSM["4G LTE Cellular<br/>(A7670C SMS)"]
 
-    App -->|"HTTPS · Bearer JWT"| Backend
-    Backend -->|"HTTPS · X-Device-Id + Key"| Device
+    App -->|"HTTPS · WS · Bearer JWT"| Backend
+    Backend -->|"Expo Push · Events WS"| App
+    App <-->|"BLE GATT (HMAC) + LAN :8081"| Device
+    Device -->|"HTTPS · X-Device-Id + Key"| Backend
+    Device -->|"SMS + 30s escalation"| GSM
     Backend --> DB
-    Backend --> S3
-    Device -->|"heartbeat · events · media<br/>face status · OTA"| Backend
+    Backend --> Media

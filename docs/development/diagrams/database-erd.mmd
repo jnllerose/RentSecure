@@ -1,7 +1,8 @@
 erDiagram
     USERS ||--o{ DEVICES : owns
     USERS ||--o{ REFRESH_TOKENS : has
-    USERS ||--o{ BROADCASTS_EVENTS : has
+    USERS ||--o{ PUSH_TOKENS : registers
+    USERS ||--o{ BROADCASTS_EVENTS : owns_history
 
     USERS {
         int user_id PK
@@ -17,6 +18,9 @@ erDiagram
         string name
         string face_status
         int face_image_count
+        string face_label
+        text face_profiles
+        string face_delete_target
     }
     REFRESH_TOKENS {
         int id PK
@@ -25,12 +29,22 @@ erDiagram
         string expires_at
         string revoked_at
     }
+    PUSH_TOKENS {
+        int id PK
+        int user_id FK
+        string token UK
+        string platform
+        string updated_at
+    }
     BROADCASTS_EVENTS {
         int event_id PK
         int user_id FK
         string event_type
         string title
+        text event_details
         string image_url
+        string video_url
+        string acknowledged_at
         string timestamp
     }
     CONTACTS {
@@ -47,4 +61,6 @@ erDiagram
         string last_seen
         string firmware
         string mode
+        bool door_open
+        string door_updated_at
     }

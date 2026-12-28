@@ -1,7 +1,11 @@
 sequenceDiagram
-    participant D as Device
-    participant B as Backend
-    D->>B: POST /api/device/heartbeat (firmware)
-    Note over B: update last_seen, read current mode
+    participant D as Device (Pi)
+    participant B as Backend (AWS)
+    D->>B: POST /api/device/heartbeat (firmware, door_open)
+    Note over B: update last_seen, door_open, read mode
     B-->>D: { mode: "Home" | "Away" }
-    Note over D: Away → arm(), Home → disarm()
+    Note over D: Away -> arm(), Home -> disarm(), mark_paired(True)
+    D->>B: POST /api/device/door (instant reed open/close edge)
+    D->>B: GET /api/device/config (every 60s)
+    B-->>D: { contacts[<=5], settings }
+    Note over D: cache to .synced_config.json for offline SMS

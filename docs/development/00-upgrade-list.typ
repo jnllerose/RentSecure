@@ -7,87 +7,115 @@
   #text(size: 17pt, weight: "bold")[RentSecure — Comprehensive Upgrade List]
 ]
 #align(center)[
-  *From the original sensor-test prototype to the production build*
+  *Alignment guide from the original capstone manuscript to the current production build*
 ]
 #v(1em)
 
-This document lists every upgrade made during development, organized by
-component, so the manuscript can be aligned with the current system.
+This document summarizes every hardware, firmware, backend, mobile app, and
+security upgrade made to RentSecure so the capstone manuscript and helper
+materials stay fully aligned with the deployed system.
 
-== 1. Backend
+== 1. Hardware & Power Upgrades
 
-- *Authentication (new)* — `POST /api/auth/register`, `/login`, `/refresh`,
-  `/logout`. Argon2 password hashing and JWT access + refresh tokens (refresh
-  tokens are opaque, hashed at rest, and rotated on use).
-- *Per-device credentials (replaces shared API key)* — each device has a
-  `device_id` + `secret`; the backend verifies them per request
-  (`X-Device-Id` / `X-Device-Key`), argon2-verified. The old single
-  `DEVICE_API_KEY` ("change-me") is gone.
-- *Database* — moved from SQLite to *PostgreSQL* in production (Docker Compose
-  or a direct `deploy-direct.sh` install), with *Alembic migrations*
-  (initial schema of 7 tables) replacing `create_all()`.
-- *Media storage* — event snapshots/video go to *S3* via presigned uploads;
-  presigned downloads are scoped to the user.
-- *Device endpoints (new)* — `heartbeat`, `events`, `events/batch` (offline
-  flush), `media/presign`, `face-images`, `face-model`, `face-status`,
-  `firmware` (OTA).
-- *Face enrollment endpoints (new)* — device uploads face images, the laptop
-  downloads a ZIP for training, uploads the trained model, and the device
-  downloads it back.
-- *Observability* — `/health` (DB-aware, 503 on failure) and `/metrics`
-  (user/device/event counts + uptime).
-- *Rate limiting* — `slowapi` on login/register/refresh/logout and all device
-  endpoints.
-- *CI/CD* — GitHub Actions (pytest + SSH deploy to Lightsail).
+- *5 V 3 A UPS via GPIO power bus (replaces USB-C wall adapter)* — the
+  Raspberry Pi 4B (2 GB) is powered via a regulated 5 V 3 A external UPS wired
+  to a star distribution bus feeding Pi Pins 2 & 4 (`5V`) and Pins 6 & 39
+  (`GND`), A7670C GSM `VCC`/`GND` directly (with 470–1000 µF + 100 nF
+  decoupling caps), and AMG8833 `VIN` (via onboard 3.3 V LDO). Because the UPS
+  has no I2C fuel-gauge IC, battery percentage is intentionally omitted from
+  telemetry.
+- *Wiring corrections* — AMG8833 `INT` moved off GND (Pin 22 / unplugged);
+  INMP441 `SD` moved to Pin 38 (`GPIO 20`); reed switch uses a Normally Open
+  (NO) sensor in a fail-safe closed loop on `GPIO 4` (Pin 7); active-LOW buzzer
+  on `GPIO 24` (Pin 18); red LED on `GPIO 5` (Pin 29).
 
-== 2. Device firmware (Raspberry Pi)
+== 2. Raspberry Pi Firmware (`device-firmware/`)
 
-- *Unified daemon* — `firmware.py` state machine
-  (`HOME → EXIT_DELAY → AWAY → ENTRY_DELAY → VERIFYING → ALARM`) wired to
-  cloud sync in `run.py`.
-- *Device identity* — `device_identity.py` generates/stores a `device_id` +
-  `secret` (0600 permissions).
-- *Offline queue* — SQLite buffer that queues events *and* media, then flushes
-  them as a single batch when connectivity returns.
-- *OTA update* — device checks `/api/device/firmware` and self-updates.
-- *Wi-Fi provisioning* — captive portal + access point (`RentSecure-Setup`),
-  auto-broadcast when the Pi is *not associated* to any Wi-Fi (moved home /
-  first boot), and stopped once associated.
-- *QR pairing (new)* — the portal shows the device identity as a scannable QR;
-  the app scans it (no SSH needed).
-- *On-device face training (new)* — `train_on_device.py` trains LBPH directly
-  on the Pi (~2 s, 150-image cap, offline).
-- *Voice SOS* — Whisper `tiny.en` (faster-whisper, int8, 2 threads) as the
-  default; Vosk kept as a streaming alternative.
-- *Media capture* — snapshot (JPEG) and short video (H.264) on confirmed alarm.
-- *GSM escalation* — A7670C SMS to up to 5 contacts with 30 s escalation.
+- *Heat-first privacy-preserving verification (`firmware.py`)* — in `AWAY` mode,
+  a debounced door-open event triggers a 15 s `ENTRY_DELAY`, followed by
+  *Stage 1* (AMG8833 thermal gate at 4 Hz for up to 4 s while the camera stays
+  OFF). Only if sustained heat (`>=2` hot readings) is confirmed does *Stage 2*
+  open the OV5647 camera, pause Voice SOS for full CPU headroom, flush 3 stale
+  warmup frames, and run multi-frame YOLOv8n + LBPH verification (up to 15 frames).
+- *IR camera color-profile compensation (`models.py`, `train_on_device.py`)* —
+  automatic IR/low-light/magenta-cast detection converts dark/tinted IR frames
+  to CLAHE-normalized grayscale-BGR before YOLOv8n (`person_conf = 0.26`).
+  LBPH face recognition and Haar detection replace global `equalizeHist` with
+  local *CLAHE* (`clipLimit=2.0, tileGridSize=(8,8)`) + 3×3 Gaussian denoise,
+  and face detection is gated strictly inside the upper 70% of YOLO `person`
+  bounding boxes with contrast rejection (`std >= 14.0`, `threshold = 60.0`) to
+  eliminate wall false positives.
+- *8-second MP4 intrusion clips (`media.py`, `cloud.py`)* — on confirmed
+  intrusion, the Pi uploads the verification snapshot and posts the alert
+  immediately (`t = 0 s`), then records an 8 s `.mp4` clip via `PyavOutput`
+  (H.264 @ 2 Mbps) and attaches `video_url` via `PATCH /api/device/events/{id}`
+  (with offline SQLite queue fallback).
+- *Live reed door status* — edge-triggered `POST /api/device/door` (0.25 s
+  debounce) and periodic heartbeats update the Home Door `Open`/`Closed` status
+  in real time.
+- *GSM auto-sync & 30 s escalation (`gsm.py`, `cloud.py`, `rentsecure.service`)*
+  — `--with-gsm` enabled in systemd; Pi syncs up to 5 contacts and alert
+  settings every 60 s from `GET /api/device/config` (cached to
+  `.synced_config.json` for offline resilience). Sends SMS to primary contact
+  immediately, waits `acknowledgment_seconds` (default 30 s) checking for
+  disarm, app `"I'm safe"` ack, or SMS `"OK"` reply, then escalates to the
+  remaining contacts.
+- *Voice SOS hardening (`voice_trigger.py`, `config.py`)* — prefers lightweight
+  Vosk (~60–100 MB RAM) when installed, falls back to Whisper `tiny.en` (int8,
+  2 threads, `condition_on_previous_text=False`, impulse rejection). Expanded
+  keywords to `help me`, `emergency`, `call police`, `intruder`, `please help`,
+  and `help` (requiring final Vosk result for single-word `help`). Pauses voice
+  during verification and face capture; fixed duplicate Voice SOS event bug.
+- *Bluetooth GATT control & authenticated LAN server (`ble_server.py`,
+  `ble_protocol.py`, `local_server.py`)* — Soundcore-style always-available BLE
+  provisioning, 1-tap pairing, Wi-Fi manager (`nmcli`), offline Home/Away
+  control, buzzer test, factory reset/ownership transfer (`reset.py`), and
+  BLE-token-authenticated LAN face preview (`ws://<lan_ip>:8081`).
+- *Setup AP DHCP hardening (`setup_ap.py`, `setup_ap_install.sh`)* — fallback
+  hotspot now enforces `listen-address=192.168.4.1`, `dhcp-authoritative`,
+  `no-resolv`, captive DNS (`address=/#/192.168.4.1`), and clean `wlan0` IP
+  assignment.
+- *Live logic-flow debugger (`debug_flow.py`)* — browser + terminal diagnostic
+  tool showing live annotated YOLO/LBPH video, 8×8 thermal heatmap, reed state,
+  and frame-by-frame decision trace.
 
-== 3. Mobile app (Expo / React Native)
+== 3. Cloud Backend (`BackEnd/`)
 
-- *Authentication screens* — register / login / sign-out with JWT headers on
-  every request.
-- *Device provisioning* — Devices tab (register/list/remove), with *QR
-  scanning* (`expo-camera`) for one-tap pairing.
-- *Arm/disarm* — Home/Away mode control.
-- *Face status* — per-device "not enrolled / training / trained" badge.
-- *Event media* — intrusion snapshots render inline (S3 presigned download).
-- *Contacts / events / settings* — full CRUD against the authenticated API.
+- *Per-user event isolation & history preservation* — `BroadcastEvent` rows are
+  scoped to `owner_user_id`; unbinding or transferring a device
+  (`DELETE /api/devices/{id}` or `POST /api/devices/{id}/transfer`) resets
+  `DeviceState` while keeping all of the previous owner's historical events
+  intact and invisible to the next buyer.
+- *Local media fallback (`storage.py`, `uploads.py`, `device.py`)* — when
+  `S3_BUCKET` is not configured, snapshots and 8 s `.mp4` clips upload via
+  `POST /api/device/media/upload` and stream via HMAC-SHA256-signed
+  `GET /api/uploads/file` (HTTP Range / 206 Partial Content supported).
+- *Expo Push & live WebSockets (`push.py`, `notifications.py`, `events.py`,
+  `face.py`)* — `POST /api/push-tokens` + Expo Push API dispatch on
+  `Intrusion` / `Voice SOS`, `WS /api/events/ws` live alert stream,
+  `WS /api/face-preview/ws` low-latency preview relay, and
+  `POST /api/events/{id}/ack` (`"I'm safe"`).
+- *Guided face enrollment & registered faces list (`face.py`, `devices.py`)* —
+  live capture count, post-capture naming (`POST /api/face-enrollment/confirm`),
+  cancel, `registered_faces` list on `GET /api/devices`, and face removal
+  (`DELETE /api/face-enrollment/faces/{name}`).
+- *Security & migrations* — `/metrics` now requires JWT auth; Alembic revision
+  `c4e8a91b2d07` plus startup `_migrate_missing_columns()` keep SQLite and
+  PostgreSQL deployments in sync.
 
-== 4. Security
+== 4. Mobile App (`src/`)
 
-- JWT secret length enforced at startup (32+ chars) via `validate_security()`.
-- Passwords (argon2), device secrets (argon2), refresh tokens (SHA-256) hashed.
-- Rate limits; ORM SQL protection; CORS configurable; camera only during
-  verification; media only on confirmed intrusion.
-
-== 5. Deployment & evaluation
-
-- Docker Compose *and* a no-Docker direct install (`deploy-direct.sh`).
-- SUS evaluation kit (10-item questionnaire + protocol + 24-tester sheet).
-- User manual and app run guide (PDFs).
-
-== 6. Fixed along the way
-
-- Buzzer polarity (active-low), reed-switch pin/NO wiring, mic I2S overlay,
-  thermal INT pin, read-only filesystem, counterfeit SD card, Alembic setup,
-  `reset.py` wiping shared models (now preserves YOLO + Haar cascade).
+- *Bluetooth Control Panel (`device-ble.tsx`, `ble.ts`, `hmac.ts`,
+  `device-secrets.ts`)* — `react-native-ble-plx` client with SQLite secret
+  storage, BLE scanning, 1-tap pairing, Wi-Fi manager, offline Home/Away toggle,
+  LAN offline face registration, buzzer test, and ownership transfer reset.
+- *Inline 8 s video playback & `"I'm safe"` (`events.tsx`)* — installed
+  `expo-video` (`VideoView`) and added event acknowledgment buttons.
+- *Live Home Door card (`index.tsx`)* — auto-refreshing `Open`/`Closed` badge
+  from reed telemetry.
+- *WebSocket live face preview & Registered Faces UI (`devices.tsx`)* —
+  memoized `FacePreviewImage`, live `X / 50` progress bar, post-capture naming,
+  and registered face list with removal.
+- *Expo Push + WebSocket local alerts (`notifications.ts`)* — installed
+  `expo-notifications`; registers remote Expo push tokens in Development/EAS
+  builds and falls back to live WebSocket local notifications in Expo Go.

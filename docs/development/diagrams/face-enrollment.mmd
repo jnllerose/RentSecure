@@ -1,15 +1,17 @@
 flowchart TB
-    subgraph OnDevice["On-device (offline, default)"]
-        A1["capture_training.py"] --> A2["training/face/&lt;name&gt;/*.jpg"]
-        A2 --> A3["train_on_device.py"]
-        A3 --> A4["face_recognizer.yml + labels"]
-        A4 --> A5["report face_status → app badge"]
+    subgraph Preview["1. Live Preview (15 FPS WebSocket)"]
+        P1["Online: AWS /api/face-preview/ws"]
+        P2["Offline LAN: BLE token -> ws://lan_ip:8081"]
     end
-    subgraph Cloud["Cloud (online backup)"]
-        B1["device uploads images → S3"]
-        B2["laptop downloads ZIP"]
-        B3["train_face.py"]
-        B4["upload model → S3"]
-        B5["device downloads model"]
-        B1 --> B2 --> B3 --> B4 --> B5
+    subgraph Capture["2. Guided Capture (50 frames, max 35s)"]
+        C1["Live count 0..50 + pose guidance"]
+        C2["Stage frames in training/_pending/"]
     end
+    subgraph NameTrain["3. Post-Capture Naming & CLAHE Training"]
+        T1["User enters name (e.g. Edimar)"]
+        T2["Move to training/face/&lt;name&gt;/"]
+        T3["CLAHE + horizontal flip -> 100 samples/person"]
+        T4["Train LBPH on Pi + reload_face_model()"]
+        T5["Sync registered_faces list -> App (view/remove)"]
+    end
+    Preview --> Capture --> NameTrain
