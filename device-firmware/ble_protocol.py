@@ -116,6 +116,7 @@ class BleCommandHandler:
         lan_ip = wifi.get_lan_ip()
         mode = None
         door_open = None
+        alarm_active = False
         thermal_ok = False
         if self.firmware is not None:
             val = getattr(self.firmware.state, "value", "home")
@@ -125,6 +126,7 @@ class BleCommandHandler:
                 else "Home"
             )
             door_open = bool(self.firmware.door_open)
+            alarm_active = bool(getattr(self.firmware, "alarm_active", val == "alarm"))
             thermal_ok = self.firmware.thermal_addr is not None
 
         faces = list_registered_faces()
@@ -133,6 +135,7 @@ class BleCommandHandler:
             "device_id": ident["device_id"],
             "mode": mode,
             "door_open": door_open,
+            "alarm_active": alarm_active,
             "wifi_connected": ssid is not None,
             "ssid": ssid,
             "lan_ip": lan_ip,
@@ -251,6 +254,19 @@ class BleCommandHandler:
                     except TypeError:
                         self.firmware.disarm()
             return {"ok": True, "id": req_id, "cmd": cmd, "data": self.get_status()}
+
+        if cmd == "silence_alarm":
+            silenced = False
+            if self.firmware is not None and hasattr(self.firmware, "silence_alarm"):
+                silenced = bool(self.firmware.silence_alarm())
+            if self.cloud is not None and hasattr(self.cloud, "mark_silenced"):
+                self.cloud.mark_silenced()
+            return {
+                "ok": True,
+                "id": req_id,
+                "cmd": cmd,
+                "data": {**self.get_status(), "silenced": silenced},
+            }
 
         if cmd == "test_buzzer":
             if self.firmware is not None and self.firmware.buzzer is not None:

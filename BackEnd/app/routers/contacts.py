@@ -11,7 +11,6 @@ from ..schemas import ContactCreate, ContactOut, ContactUpdate
 router = APIRouter(
     prefix="/api/contacts",
     tags=["contacts"],
-    dependencies=[Depends(auth.get_current_user)],
 )
 
 MAX_CONTACTS = 5  # same limit enforced by the mobile app
@@ -22,11 +21,15 @@ def _phone_key(phone: str) -> str:
 
 
 def _ensure_not_duplicate(
-    db: Session, name: str, phone: str, exclude_id: int | None = None
+    db: Session,
+    user_id: int,
+    name: str,
+    phone: str,
+    exclude_id: int | None = None,
 ) -> None:
     normalized_name = name.strip().casefold()
     normalized_phone = _phone_key(phone)
-    for row in db.query(Contact).all():
+    for row in db.query(Contact).filter(Contact.user_id == user_id).all():
         if (
             row.id != exclude_id
             and row.full_name.strip().casefold() == normalized_name
@@ -41,9 +44,10 @@ def _ensure_not_duplicate(
 @router.get("", response_model=list[ContactOut])
 def list_contacts(
     q: str | None = Query(default=None, max_length=100),
+    user: dict = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Contact)
+    query = db.query(Contact).filter(Contact.user_id == user["user_id"])
     search = q.strip() if q else ""
     if search:
         term = f"%{search}%"
@@ -55,14 +59,23 @@ def list_contacts(
 
 
 @router.post("", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
-def create_contact(payload: ContactCreate, db: Session = Depends(get_db)):
-    _ensure_not_duplicate(db, payload.name, payload.phone)
-    if db.query(Contact).count() >= MAX_CONTACTS:
+def create_contact(
+    payload: ContactCreate,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    uid = user["user_id"]
+    _ensure_not_duplicate(db, uid, payload.name, payload.phone)
+    if db.query(Contact).filter(Contact.user_id == uid).count() >= MAX_CONTACTS:
         raise HTTPException(
             status_code=409,
             detail=f"You can save up to {MAX_CONTACTS} emergency contacts.",
         )
-    contact = Contact(full_name=payload.name, contact_number=payload.phone)
+    contact = Contact(
+        user_id=uid,
+        full_name=payload.name,
+        contact_number=payload.phone,
+    )
     db.add(contact)
     db.commit()
     db.refresh(contact)
@@ -70,8 +83,16 @@ def create_contact(payload: ContactCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{contact_id}", response_model=ContactOut)
-def get_contact(contact_id: int, db: Session = Depends(get_db)):
-    contact = db.get(Contact, contact_id)
+def get_contact(
+    contact_id: int,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    contact = (
+        db.query(Contact)
+        .filter(Contact.id == contact_id, Contact.user_id == user["user_id"])
+        .first()
+    )
     if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
     return ContactOut(id=contact.id, name=contact.full_name, phone=contact.contact_number)
@@ -79,12 +100,20 @@ def get_contact(contact_id: int, db: Session = Depends(get_db)):
 
 @router.put("/{contact_id}", response_model=ContactOut)
 def update_contact(
-    contact_id: int, payload: ContactUpdate, db: Session = Depends(get_db)
+    contact_id: int,
+    payload: ContactUpdate,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
 ):
-    contact = db.get(Contact, contact_id)
+    uid = user["user_id"]
+    contact = (
+        db.query(Contact)
+        .filter(Contact.id == contact_id, Contact.user_id == uid)
+        .first()
+    )
     if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
-    _ensure_not_duplicate(db, payload.name, payload.phone, exclude_id=contact_id)
+    _ensure_not_duplicate(db, uid, payload.name, payload.phone, exclude_id=contact_id)
     contact.full_name = payload.name
     contact.contact_number = payload.phone
     contact.updated_at = datetime.now(timezone.utc).isoformat()
@@ -94,8 +123,16 @@ def update_contact(
 
 
 @router.delete("/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_contact(contact_id: int, db: Session = Depends(get_db)):
-    contact = db.get(Contact, contact_id)
+def delete_contact(
+    contact_id: int,
+    user: dict = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    contact = (
+        db.query(Contact)
+        .filter(Contact.id == contact_id, Contact.user_id == user["user_id"])
+        .first()
+    )
     if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
     db.delete(contact)

@@ -108,6 +108,11 @@ class ModeOut(BaseModel):
     mode: SecurityMode | None
 
 
+class HeartbeatOut(BaseModel):
+    mode: SecurityMode | None
+    silence_alarm: bool = False
+
+
 class ModeUpdate(BaseModel):
     mode: SecurityMode | None
 
@@ -120,11 +125,14 @@ class DeviceStatusOut(BaseModel):
     mode: SecurityMode | None
     door_open: bool | None = None
     door_updated_at: str | None = None
+    alarm_active: bool | None = None
 
 
 class HeartbeatIn(BaseModel):
     firmware: str | None = Field(default=None, max_length=50)
     door_open: bool | None = None
+    alarm_active: bool | None = None
+    silenced: bool = False
 
 
 class DoorStatusIn(BaseModel):

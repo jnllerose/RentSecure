@@ -32,7 +32,14 @@ def test_schema_creates_contacts_table_without_extra_contact_fields(tmp_path, mo
         columns = [
             row[1] for row in db.execute("PRAGMA table_info(contacts)").fetchall()
         ]
-    assert columns == ["id", "full_name", "contact_number", "created_at", "updated_at"]
+    assert columns == [
+        "id",
+        "user_id",
+        "full_name",
+        "contact_number",
+        "created_at",
+        "updated_at",
+    ]
 
 
 def test_security_requires_long_jwt_secret(monkeypatch):
@@ -475,7 +482,7 @@ def test_mode_and_device_flow(client, device_headers):
     ).status_code == 401
 
     hb = client.post("/api/device/heartbeat", json={"firmware": "1.0.2"}, headers=device_headers)
-    assert hb.status_code == 200 and hb.json() == {"mode": "Away"}
+    assert hb.status_code == 200 and hb.json() == {"mode": "Away", "silence_alarm": False}
     status = client.get("/api/device/status").json()
     assert status["status"] == "Online" and status["firmware"] == "1.0.2"
 

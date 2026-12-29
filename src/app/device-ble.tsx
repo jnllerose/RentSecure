@@ -226,6 +226,14 @@ export default function DeviceBleScreen() {
     });
   }
 
+  async function silenceAlarmBle() {
+    await runBleAction('silence', async (session, cur) => {
+      const res = await session.sendCommand('silence_alarm', {}, cur.device_id);
+      if (res.data) setStatus(res.data as BleLiveStatus);
+      Alert.alert('Silenced', 'Buzzer silenced over Bluetooth.');
+    });
+  }
+
   async function testBuzzer() {
     await runBleAction('buzzer', async (session, cur) => {
       await session.sendCommand('test_buzzer', {}, cur.device_id);
@@ -548,28 +556,54 @@ export default function DeviceBleScreen() {
                       </Pressable>
                     </View>
                   ) : (
-                    <View style={styles.modeBtnRow}>
+                    <>
+                      <View style={styles.modeBtnRow}>
+                        <Pressable
+                          style={[
+                            styles.modeBtn,
+                            status.mode === 'Home' && styles.modeBtnHomeActive,
+                          ]}
+                          onPress={() => void setOfflineMode('Home')}
+                          disabled={busyAction !== null}
+                        >
+                          <Text style={styles.modeBtnText}>Home (Disarm)</Text>
+                        </Pressable>
+                        <Pressable
+                          style={[
+                            styles.modeBtn,
+                            status.mode === 'Away' && styles.modeBtnAwayActive,
+                          ]}
+                          onPress={() => void setOfflineMode('Away')}
+                          disabled={busyAction !== null}
+                        >
+                          <Text style={styles.modeBtnText}>Away (Arm)</Text>
+                        </Pressable>
+                      </View>
                       <Pressable
                         style={[
-                          styles.modeBtn,
-                          status.mode === 'Home' && styles.modeBtnHomeActive,
+                          styles.dangerBtn,
+                          {
+                            marginTop: 10,
+                            backgroundColor: status.alarm_active ? '#B43232' : '#FCE9E3',
+                          },
                         ]}
-                        onPress={() => void setOfflineMode('Home')}
+                        onPress={() => void silenceAlarmBle()}
                         disabled={busyAction !== null}
                       >
-                        <Text style={styles.modeBtnText}>Home (Disarm)</Text>
+                        <Text
+                          style={[
+                            styles.dangerBtnText,
+                            { color: status.alarm_active ? '#FFFFFF' : '#B43232' },
+                          ]}
+                        >
+                          {busyAction === 'silence'
+                            ? 'Silencing…'
+                            : status.alarm_active
+                              ? 'ALARM SOUNDING — Silence Buzzer'
+                              : 'Silence Buzzer (Stop Alarm)'}
+                        </Text>
                       </Pressable>
-                      <Pressable
-                        style={[
-                          styles.modeBtn,
-                          status.mode === 'Away' && styles.modeBtnAwayActive,
-                        ]}
-                        onPress={() => void setOfflineMode('Away')}
-                        disabled={busyAction !== null}
-                      >
-                        <Text style={styles.modeBtnText}>Away (Arm)</Text>
-                      </Pressable>
-                    </View>
+                    </>
                   )}
                 </>
               )}

@@ -35,6 +35,7 @@ export type DeviceStatus = {
   mode: SecurityMode;
   door_open: boolean | null;
   door_updated_at: string | null;
+  alarm_active?: boolean | null;
 };
 
 const API_BASE_URL = (
@@ -276,6 +277,8 @@ export const api = {
       body: JSON.stringify({ mode }),
     }),
   getDeviceStatus: () => request<DeviceStatus>('/api/device/status'),
+  silenceAlarm: () =>
+    request<DeviceStatus>('/api/device/silence', { method: 'POST' }),
   getMediaUrl: (key: string) =>
     request<{ url: string; object_key: string }>(
       `/api/uploads/presign?key=${encodeURIComponent(key)}`

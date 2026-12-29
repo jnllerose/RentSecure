@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 
 from .. import auth
 from ..database import get_db, get_service_user_id
-from ..models import BroadcastEvent
+from ..models import BroadcastEvent, DeviceState
 from ..schemas import EventCreate, EventOut, EventType, EventUpdate
+from .settings import read_settings
 
 router = APIRouter(
     prefix="/api/events",
@@ -190,7 +191,7 @@ def acknowledge_event(
     user: dict = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Mark an event acknowledged ('I'm safe') to halt SMS escalation."""
+    """Mark an event acknowledged ('I'm safe') to silence buzzer & halt SMS escalation."""
     event = (
         db.query(BroadcastEvent)
         .filter(
@@ -201,10 +202,15 @@ def acknowledge_event(
     )
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
+    now = utc_now()
     if not event.acknowledged_at:
-        event.acknowledged_at = utc_now()
-        db.commit()
-        db.refresh(event)
+        event.acknowledged_at = now
+    state = db.get(DeviceState, 1)
+    if state is not None:
+        state.silence_requested_at = now
+        state.alarm_active = False
+    db.commit()
+    db.refresh(event)
     return _to_out(event)
 
 
@@ -281,9 +287,12 @@ async def events_ws(websocket: WebSocket, token: str = Query(default="")):
                     .order_by(BroadcastEvent.event_id.asc())
                     .all()
                 )
+                cfg = read_settings(db) if rows else None
                 for row in rows:
                     last_id = row.event_id
-                    if row.event_type in ("Intrusion", "Voice SOS"):
+                    if row.event_type == "Intrusion" and cfg and cfg.intrusion_alerts:
+                        await websocket.send_json(_to_out(row).model_dump())
+                    elif row.event_type == "Voice SOS" and cfg and cfg.voice_sos_alerts:
                         await websocket.send_json(_to_out(row).model_dump())
             finally:
                 try:

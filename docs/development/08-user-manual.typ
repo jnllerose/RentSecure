@@ -157,10 +157,12 @@ automatically disarms the alarm without needing your phone.
 
 == 7. Daily Operation (Home, Away & Intrusion Response)
 
-=== Live Status Card (*Home* Tab)
+=== Live Status Card & Quick Silence (*Home* Tab)
 - Shows *Device Connectivity* (`Online` / `Offline`), real-time *Home Door*
-  status (`Open` / `Closed` from the magnetic reed switch), and the *Home /
-  Away* mode toggle.
+  status (`Open` / `Closed` from the magnetic reed switch), a 1-tap *Silence
+  Buzzer* control (plus a red *ALARM SOUNDING — Silence Buzzer Now* banner
+  whenever the siren is active), the *Home / Away* toggle, and a direct
+  *Bluetooth Control* shortcut.
 
 === Leaving Your Room (Arming `Away`)
 + Close the door (or prepare to exit) and tap *Away* in the app (or in
@@ -193,7 +195,9 @@ automatically disarms the alarm without needing your phone.
 - If an alert was a false alarm or you have already handled it, do any ONE of
   the following within the 30-second acknowledgment window to stop SMS
   escalation to your other emergency contacts:
-  - Tap *"I'm safe"* on the alert card in the *Events* tab, *or*
+  - Tap *"I'm safe · Silence buzzer & stop SMS"* on the alert card in the
+    *Events* tab (or tap *Silence Buzzer* on the *Home* tab or in *Bluetooth
+    Control*), *or*
   - Switch the device to *Home* (Disarm) in the app or via Bluetooth, *or*
   - Reply *`OK`* to the alert SMS from the primary contact's phone.
 

@@ -299,6 +299,10 @@ class Firmware:
     def door_open(self) -> bool:
         return self._door_open()
 
+    @property
+    def alarm_active(self) -> bool:
+        return self.state == State.ALARM
+
     # ------------------------------------------------------------------ arming
     def arm(self, notify_mode_change: bool = False) -> None:
         started = False
@@ -900,6 +904,27 @@ class Firmware:
                 if self._door_open():
                     self._log("door still OPEN after alarm -> resuming DOOR_WATCH")
                     self._on_door_open()
+
+    def silence_alarm(self) -> bool:
+        """Immediately stop the buzzer and red LED without changing armed/disarmed mode."""
+        was_alarm = False
+        target_home = False
+        with self._state_lock:
+            if self.state == State.ALARM:
+                was_alarm = True
+                target_home = self._pre_alarm_state == State.HOME
+                self.state = State.HOME if target_home else State.AWAY
+        self._silence_alarm()
+        if was_alarm:
+            if target_home:
+                self._set_led("yellow", False)
+                self._set_led("green", True)
+                self._log("alarm silenced -> returning to HOME")
+            else:
+                self._set_led("green", False)
+                self._set_led("yellow", True)
+                self._log("alarm silenced -> remaining AWAY")
+        return was_alarm
 
     def _silence_alarm(self) -> None:
         if self.buzzer:

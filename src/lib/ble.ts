@@ -21,6 +21,7 @@ export type BleLiveStatus = {
   device_id: string;
   mode: 'Home' | 'Away' | null;
   door_open: boolean | null;
+  alarm_active?: boolean;
   wifi_connected: boolean;
   ssid: string | null;
   lan_ip: string | null;

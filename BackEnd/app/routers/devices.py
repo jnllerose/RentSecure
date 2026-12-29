@@ -82,13 +82,15 @@ def list_devices(
 
 
 def _clear_shared_device_state(db: Session) -> None:
-    """Reset runtime mode/door status on unbind/transfer without touching event history."""
+    """Reset runtime mode/door/alarm status on unbind/transfer without touching event history."""
     state = db.get(DeviceState, 1)
     if state is not None:
         state.mode = None
         state.door_open = None
         state.door_updated_at = None
         state.last_seen = None
+        state.alarm_active = False
+        state.silence_requested_at = None
 
 
 @router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)

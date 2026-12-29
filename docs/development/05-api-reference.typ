@@ -50,7 +50,8 @@ Device endpoints require `X-Device-Id` and `X-Device-Key`.
   [`/api/contacts`], [GET / POST / PUT / DELETE], [up to 5 emergency contacts (auto-synced to Pi)],
   [`/api/settings`], [GET / PUT], [alert toggles, `device_sounds`, `acknowledgment_seconds`],
   [`/api/mode`], [GET / PUT], [security mode (`Home` / `Away`)],
-  [`/api/device/status`], [GET], [`status`, `last_seen`, `firmware`, `mode`, `door_open`, `door_updated_at`],
+  [`/api/device/status`], [GET], [`status`, `last_seen`, `firmware`, `mode`, `door_open`, `alarm_active`],
+  [`/api/device/silence`], [POST], [immediately silence Pi buzzer/siren (≤2 s online)],
 )
 
 == 4. Face Enrollment (User)
@@ -76,7 +77,7 @@ Device endpoints require `X-Device-Id` and `X-Device-Key`.
   stroke: 0.6pt,
   inset: 5pt,
   [*Endpoint*], [*Method*], [*Notes*],
-  [`/api/device/heartbeat`], [POST], [`firmware`, `door_open` → returns current mode],
+  [`/api/device/heartbeat`], [POST], [`firmware`, `door_open`, `alarm_active`, `silenced` → returns `mode` & `silence_alarm`],
   [`/api/device/door`], [POST], [instant reed open/close update],
   [`/api/device/mode`], [POST], [sync local mode change (owner auto-disarm / BLE)],
   [`/api/device/config`], [GET], [returns synced `contacts` + `settings`],

@@ -25,6 +25,7 @@ class Contact(Base):
     __tablename__ = "contacts"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=True, index=True)
     full_name = Column(String, nullable=False)
     contact_number = Column(String, nullable=False)
     created_at = Column(String, default=_utc_now)
@@ -62,6 +63,8 @@ class DeviceState(Base):
     mode = Column(String, nullable=True)
     door_open = Column(Boolean, nullable=True)
     door_updated_at = Column(String, nullable=True)
+    alarm_active = Column(Boolean, nullable=True)
+    silence_requested_at = Column(String, nullable=True)
 
 
 class Device(Base):

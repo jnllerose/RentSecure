@@ -40,6 +40,8 @@ def _migrate_missing_columns(engine) -> None:
         "device_state": [
             ("door_open", "BOOLEAN"),
             ("door_updated_at", "VARCHAR"),
+            ("alarm_active", "BOOLEAN"),
+            ("silence_requested_at", "VARCHAR"),
         ],
         "broadcasts_events": [
             ("video_url", "VARCHAR"),
@@ -49,6 +51,9 @@ def _migrate_missing_columns(engine) -> None:
             ("face_label", "VARCHAR"),
             ("face_profiles", "TEXT"),
             ("face_delete_target", "VARCHAR"),
+        ],
+        "contacts": [
+            ("user_id", "INTEGER"),
         ],
     }
     with engine.begin() as conn:

@@ -83,6 +83,20 @@ export default function DevicesScreen() {
   const [faceName, setFaceName] = useState('');
   const [submittingName, setSubmittingName] = useState(false);
   const lastPreviewAtRef = useRef<string | null>(null);
+  const phaseRef = useRef(phase);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  useEffect(() => {
+    return () => {
+      // Release the Pi camera immediately if user leaves Register Face preview without Cancel
+      if (phaseRef.current === 'preview') {
+        void api.cancelFaceEnrollment().catch(() => {});
+      }
+    };
+  }, []);
 
   const loadDevices = useCallback(async () => {
     try {

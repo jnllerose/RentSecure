@@ -101,3 +101,25 @@ class MediaCapture:
                     picam2.close()
                 except Exception:
                     pass
+
+    def prune_old(self, keep: int = 20, protected_paths=None) -> int:
+        """Delete oldest local snapshots/clips beyond `keep`, skipping queued files."""
+        protected = {str(Path(p).resolve()) for p in (protected_paths or []) if p}
+        try:
+            files = sorted(
+                (p for p in self.dir.iterdir() if p.is_file()),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            return 0
+        removed = 0
+        for p in files[max(0, int(keep)):]:
+            try:
+                if str(p.resolve()) in protected:
+                    continue
+                p.unlink()
+                removed += 1
+            except OSError:
+                pass
+        return removed

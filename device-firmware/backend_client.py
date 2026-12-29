@@ -108,11 +108,15 @@ class BackendClient:
                         return None, str(e)
         return None, "connection failed"
 
-    def heartbeat(self, firmware="1.0.0", door_open=None):
-        """Check in; returns (ok, body). body may carry the backend's desired mode."""
+    def heartbeat(self, firmware="1.0.0", door_open=None, alarm_active=None, silenced=False):
+        """Check in; returns (ok, body). body carries desired mode & silence flag."""
         payload = {"firmware": firmware}
         if door_open is not None:
             payload["door_open"] = bool(door_open)
+        if alarm_active is not None:
+            payload["alarm_active"] = bool(alarm_active)
+        if silenced:
+            payload["silenced"] = True
         status, body = self._post("/api/device/heartbeat", payload)
         return status == 200, body
 

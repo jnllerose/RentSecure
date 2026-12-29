@@ -20,6 +20,7 @@ from ..schemas import (
     EventUpdate,
     FirmwareOut,
     HeartbeatIn,
+    HeartbeatOut,
     ModeOut,
     ModeUpdate,
     PresignUploadIn,
@@ -89,13 +90,7 @@ def set_mode(payload: ModeUpdate, db: Session = Depends(get_db)):
 
 
 # ---------- Device status (app reads it) ----------
-@router.get(
-    "/device/status",
-    response_model=DeviceStatusOut,
-    dependencies=[Depends(auth.get_current_user)],
-)
-def device_status(db: Session = Depends(get_db)):
-    state = db.get(DeviceState, 1)
+def _build_device_status(state: DeviceState | None) -> DeviceStatusOut:
     last_seen = state.last_seen if state else None
     if last_seen is None:
         st = "Unknown"
@@ -111,18 +106,43 @@ def device_status(db: Session = Depends(get_db)):
         mode=state.mode if state else None,
         door_open=state.door_open if state else None,
         door_updated_at=state.door_updated_at if state else None,
+        alarm_active=bool(state.alarm_active) if (state and state.alarm_active is not None) else False,
     )
+
+
+@router.get(
+    "/device/status",
+    response_model=DeviceStatusOut,
+    dependencies=[Depends(auth.get_current_user)],
+)
+def device_status(db: Session = Depends(get_db)):
+    state = db.get(DeviceState, 1)
+    return _build_device_status(state)
+
+
+@router.post(
+    "/device/silence",
+    response_model=DeviceStatusOut,
+    dependencies=[Depends(auth.get_current_user)],
+)
+def silence_device_alarm(db: Session = Depends(get_db)):
+    """Request the Pi to immediately silence an active buzzer/siren."""
+    state = _get_or_create_state(db)
+    state.silence_requested_at = datetime.now(timezone.utc).isoformat()
+    state.alarm_active = False
+    db.commit()
+    return _build_device_status(state)
 
 
 # ---------- Endpoints called by the Raspberry Pi (device credentials required) ----------
 @router.post(
     "/device/heartbeat",
-    response_model=ModeOut,
+    response_model=HeartbeatOut,
     dependencies=[Depends(require_device)],
 )
 @limiter.limit("120/minute")
 def heartbeat(request: Request, payload: HeartbeatIn, db: Session = Depends(get_db)):
-    """Device check-in. Returns the mode the device should currently run in."""
+    """Device check-in. Returns the mode & any pending silence command."""
     now = datetime.now(timezone.utc).isoformat()
     state = _get_or_create_state(db)
     state.last_seen = now
@@ -131,8 +151,18 @@ def heartbeat(request: Request, payload: HeartbeatIn, db: Session = Depends(get_
     if payload.door_open is not None:
         state.door_open = payload.door_open
         state.door_updated_at = now
+    if payload.silenced:
+        state.silence_requested_at = None
+        state.alarm_active = False
+    elif payload.alarm_active is not None:
+        state.alarm_active = bool(payload.alarm_active)
+        if not payload.alarm_active:
+            state.silence_requested_at = None
     db.commit()
-    return ModeOut(mode=state.mode)
+    return HeartbeatOut(
+        mode=state.mode,
+        silence_alarm=bool(state.silence_requested_at),
+    )
 
 
 @router.post(
@@ -208,13 +238,25 @@ def device_event(
 @router.get(
     "/device/config",
     response_model=DeviceConfigOut,
-    dependencies=[Depends(require_device)],
 )
-def device_config(db: Session = Depends(get_db)):
-    """Return emergency contacts + alert settings so the Pi stays synced for GSM SMS."""
+def device_config(
+    device: dict = Depends(require_device),
+    db: Session = Depends(get_db),
+):
+    """Return owner-scoped emergency contacts + alert settings for GSM SMS."""
+    owner_uid = device.get("owner_user_id")
+    if owner_uid is not None:
+        rows = (
+            db.query(Contact)
+            .filter(Contact.user_id == owner_uid)
+            .order_by(Contact.id.asc())
+            .all()
+        )
+    else:
+        rows = []
     contacts = [
         ContactOut(id=c.id, name=c.full_name, phone=c.contact_number)
-        for c in db.query(Contact).order_by(Contact.id.asc()).all()
+        for c in rows
     ]
     return DeviceConfigOut(contacts=contacts, settings=read_settings(db))
 

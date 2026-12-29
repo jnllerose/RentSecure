@@ -1,5 +1,5 @@
 
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   Alert,
@@ -17,6 +17,7 @@ export default function HomeScreen() {
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [silencing, setSilencing] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -68,7 +69,29 @@ export default function HomeScreen() {
     }
   }
 
+  async function onSilenceAlarm() {
+    if (silencing) return;
+    setSilencing(true);
+    try {
+      const updated = await api.silenceAlarm();
+      setDeviceStatus(updated);
+      setApiError(null);
+      Alert.alert(
+        'Buzzer Silenced',
+        'Silence command sent — the Pi buzzer will stop within 2 seconds.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Unable to silence buzzer',
+        error instanceof Error ? error.message : 'Please try again or use Bluetooth Control.'
+      );
+    } finally {
+      setSilencing(false);
+    }
+  }
+
   const isOnline = deviceStatus?.status === 'Online';
+  const alarmActive = deviceStatus?.alarm_active === true;
   const doorOpen = deviceStatus?.door_open;
   const doorBadge =
     doorOpen === true
@@ -92,6 +115,25 @@ export default function HomeScreen() {
           <Text style={styles.subtitle}>Your room, protected.</Text>
         </View>
       </View>
+
+      {/* Active Alarm Banner */}
+      {alarmActive && (
+        <View style={styles.alarmBanner}>
+          <Text style={styles.alarmBannerTitle}>ALARM SOUNDING</Text>
+          <Text style={styles.alarmBannerText}>
+            The security siren is currently active on your RentSecure Pi.
+          </Text>
+          <Pressable
+            style={[styles.silencePrimaryBtn, silencing && { opacity: 0.65 }]}
+            onPress={() => void onSilenceAlarm()}
+            disabled={silencing}
+          >
+            <Text style={styles.silencePrimaryText}>
+              {silencing ? 'Silencing…' : 'Silence Buzzer Now'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Device Status */}
       <View style={styles.statusCard}>
@@ -150,11 +192,22 @@ export default function HomeScreen() {
 
         <View style={styles.divider} />
 
-        <Text style={styles.muted}>
-          {deviceStatus?.firmware
-            ? `Firmware ${deviceStatus.firmware}`
-            : 'Device status will appear here when connected.'}
-        </Text>
+        <View style={styles.footerRow}>
+          <Text style={styles.muted}>
+            {deviceStatus?.firmware
+              ? `Firmware ${deviceStatus.firmware}`
+              : 'Device status will appear here when connected.'}
+          </Text>
+          <Pressable
+            style={[styles.silenceGhostBtn, silencing && { opacity: 0.6 }]}
+            onPress={() => void onSilenceAlarm()}
+            disabled={silencing}
+          >
+            <Text style={styles.silenceGhostText}>
+              {silencing ? 'Silencing…' : 'Silence Buzzer'}
+            </Text>
+          </Pressable>
+        </View>
       </View>
       {apiError !== null && (
         <Text style={styles.errorText}>{apiError}</Text>
@@ -221,6 +274,22 @@ export default function HomeScreen() {
           </Text>
         </View>
       )}
+
+      {/* Quick Bluetooth Control Shortcut */}
+      <Pressable
+        style={({ pressed }) => [styles.listCard, { marginTop: 0, marginBottom: 22 }, pressed && styles.pressedCard]}
+        onPress={() => router.push('/device-ble' as Href)}
+        accessibilityRole="button"
+      >
+        <Text style={styles.listIcon}>ᛒ</Text>
+        <View style={styles.listInfo}>
+          <Text style={styles.cardTitle}>Bluetooth Control &amp; Offline Setup</Text>
+          <Text style={styles.muted}>
+            Instant offline arm/disarm, silence buzzer, Wi-Fi setup &amp; LAN face preview.
+          </Text>
+        </View>
+        <Text style={styles.arrow}>›</Text>
+      </Pressable>
 
       {/* Information */}
       <View style={styles.notice}>
@@ -332,6 +401,53 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: '#E9EEEB',
     marginBottom: 10,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  alarmBanner: {
+    backgroundColor: '#B43232',
+    borderRadius: 18,
+    padding: 18,
+    marginBottom: 22,
+  },
+  alarmBannerTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  alarmBannerText: {
+    color: '#FDE6E6',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  silencePrimaryBtn: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  silencePrimaryText: {
+    color: '#B43232',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  silenceGhostBtn: {
+    backgroundColor: '#FCE9E3',
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  silenceGhostText: {
+    color: '#B43232',
+    fontSize: 11,
+    fontWeight: '800',
   },
   heading: {
     fontSize: 19,

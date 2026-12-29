@@ -90,15 +90,17 @@ export default function EventsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadEvents = useCallback(async () => {
+  const loadEvents = useCallback(async (silent = false) => {
     try {
       setEvents(await api.getEvents());
     } catch (error) {
-      console.error('Failed to load security events:', error);
-      Alert.alert(
-        'Unable to load events',
-        error instanceof Error ? error.message : 'Please try again.'
-      );
+      if (!silent) {
+        console.error('Failed to load security events:', error);
+        Alert.alert(
+          'Unable to load events',
+          error instanceof Error ? error.message : 'Please try again.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -106,7 +108,11 @@ export default function EventsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadEvents();
+      void loadEvents(false);
+      const timer = setInterval(() => {
+        void loadEvents(true);
+      }, 5000);
+      return () => clearInterval(timer);
     }, [loadEvents])
   );
 
@@ -333,7 +339,7 @@ export default function EventsScreen() {
                         onPress={() => void onAcknowledge(event.id)}
                       >
                         <Text style={styles.ackButtonText}>
-                          I&apos;m safe · Stop SMS escalation
+                          I&apos;m safe · Silence buzzer &amp; stop SMS
                         </Text>
                       </Pressable>
                     )}

@@ -184,11 +184,24 @@ export default function SettingsScreen() {
 
         <View style={styles.statusInfo}>
           <Text style={styles.cardTitle}>RentSecure Device</Text>
-          <Text style={styles.statusUnknown}>
+          <Text
+            style={[
+              styles.statusUnknown,
+              deviceStatus?.status === 'Online' && { color: '#176548' },
+            ]}
+          >
             Connection: {deviceStatus?.status ?? 'Unknown'}
           </Text>
           <Text style={styles.description}>
-            Hardware connection has not been configured.
+            {deviceStatus?.status === 'Online'
+              ? `Mode: ${deviceStatus.mode ?? 'Home'} · Door: ${
+                  deviceStatus.door_open === true
+                    ? 'Open'
+                    : deviceStatus.door_open === false
+                      ? 'Closed'
+                      : 'Unknown'
+                }`
+              : 'Use Bluetooth Control below to pair or configure Wi-Fi.'}
           </Text>
         </View>
       </View>
@@ -283,8 +296,7 @@ export default function SettingsScreen() {
         </View>
 
         <Text style={styles.note}>
-          Default: 30 seconds. The physical device must enforce this
-          timeout after hardware integration.
+          Default: 30 seconds. Synced automatically to the Raspberry Pi every 15 seconds.
         </Text>
       </View>
 

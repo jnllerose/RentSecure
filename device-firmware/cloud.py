@@ -24,7 +24,7 @@ class CloudSync:
         self,
         base_url=None,
         firmware="1.0.0",
-        heartbeat_interval=30.0,
+        heartbeat_interval=5.0,
         flush_interval=30.0,
         gsm=None,
         contacts=None,
@@ -66,6 +66,8 @@ class CloudSync:
         self._mode_lock = threading.Lock()
         self._pending_mode = None
         self._mode_signal = threading.Event()
+        self._hb_signal = threading.Event()
+        self._pending_silenced = False
 
     def attach(self, firmware):
         """Wire cloud sync into a Firmware instance (sets its event hooks)."""
@@ -88,6 +90,7 @@ class CloudSync:
             self._mode_signal.set()
 
         def on_alarm(state):
+            self._hb_signal.set()
             threading.Thread(
                 target=self._handle_alarm, args=(state or {},), daemon=True
             ).start()
@@ -179,6 +182,12 @@ class CloudSync:
             )
             self.client.update_event(event_id, video_url=video_key, details=final_details)
             print("[cloud] 8s intrusion clip uploaded & attached:", video_key)
+            try:
+                Path(video_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+            if hasattr(self.media, "prune_old"):
+                self.media.prune_old(keep=20)
         elif not vid_ok:
             # Queue a follow-up event with the offline clip so evidence is never lost
             self.queue.enqueue(
@@ -217,6 +226,10 @@ class CloudSync:
         ok, object_key = self.client.upload_media(str(snap))
         if ok:
             print("[cloud] snapshot uploaded:", object_key)
+            try:
+                Path(snap).unlink(missing_ok=True)
+            except OSError:
+                pass
             return object_key, None
         print("[cloud] snapshot saved locally (offline):", snap)
         return None, str(snap)
@@ -255,10 +268,16 @@ class CloudSync:
                 print("[cloud] disarmed during ack window — SMS escalation cancelled")
                 return
             if event_id is not None and self.client.is_event_acknowledged(event_id):
-                print("[cloud] app acknowledged ('I'm safe') — SMS escalation cancelled")
+                print("[cloud] app acknowledged ('I'm safe') — silencing alarm & cancelling SMS")
+                if self._firmware is not None and hasattr(self._firmware, "silence_alarm"):
+                    self._firmware.silence_alarm()
+                    self.mark_silenced()
                 return
             if self.gsm.check_reply_ok():
-                print("[cloud] primary replied OK via SMS — escalation cancelled")
+                print("[cloud] primary replied OK via SMS — silencing alarm & cancelling escalation")
+                if self._firmware is not None and hasattr(self._firmware, "silence_alarm"):
+                    self._firmware.silence_alarm()
+                    self.mark_silenced()
                 if event_id is not None:
                     self.client.ack_event(event_id)
                 return
@@ -621,6 +640,11 @@ class CloudSync:
                 print("[cloud] OTA error:", e)
             self._stop.wait(3600)  # check hourly
 
+    def mark_silenced(self):
+        """Notify the next heartbeat to clear any backend silence/alarm flag."""
+        self._pending_silenced = True
+        self._hb_signal.set()
+
     def _heartbeat_loop(self):
         while not self._stop.is_set():
             try:
@@ -628,8 +652,21 @@ class CloudSync:
                 door_open = (
                     self._firmware.door_open if self._firmware is not None else None
                 )
-                ok, body = self.client.heartbeat(self.firmware, door_open=door_open)
+                alarm_active = (
+                    bool(getattr(self._firmware, "alarm_active", False))
+                    if self._firmware is not None
+                    else None
+                )
+                silenced = self._pending_silenced
+                ok, body = self.client.heartbeat(
+                    self.firmware,
+                    door_open=door_open,
+                    alarm_active=alarm_active,
+                    silenced=silenced,
+                )
                 if ok:
+                    if silenced:
+                        self._pending_silenced = False
                     mark_paired(True)
                     with self._mode_lock:
                         has_pending = self._pending_mode is not None
@@ -637,7 +674,14 @@ class CloudSync:
                         self._apply_mode(body)
             except Exception as e:
                 print("[cloud] heartbeat error:", e)
-            self._stop.wait(self.heartbeat_interval)
+            in_alarm = (
+                bool(getattr(self._firmware, "alarm_active", False))
+                if self._firmware is not None
+                else False
+            )
+            wait_s = 2.0 if in_alarm else self.heartbeat_interval
+            self._hb_signal.wait(timeout=wait_s)
+            self._hb_signal.clear()
 
     def reload_after_reset(self, new_identity):
         """Point CloudSync at a freshly provisioned identity after factory reset."""
@@ -658,9 +702,14 @@ class CloudSync:
 
     def _apply_mode(self, body):
         try:
-            mode = json.loads(body).get("mode")
+            data = json.loads(body)
         except Exception:
             return
+        if data.get("silence_alarm") and hasattr(self._firmware, "silence_alarm"):
+            self._firmware.silence_alarm()
+            self._pending_silenced = True
+            self._hb_signal.set()
+        mode = data.get("mode")
         if mode == "Away":
             self._firmware.arm()
         elif mode == "Home":
@@ -684,6 +733,7 @@ class CloudSync:
         self._stop.set()
         self._door_signal.set()
         self._mode_signal.set()
+        self._hb_signal.set()
         if self.gsm is not None:
             try:
                 self.gsm.close()

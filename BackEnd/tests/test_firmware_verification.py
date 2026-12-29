@@ -588,4 +588,113 @@ def test_voice_sos_respects_app_setting_disabled():
     assert fw.state == State.HOME
 
 
+def test_firmware_silence_alarm_stops_alarm_and_restores_prior_mode():
+    from firmware import Firmware, State
+
+    fw = Firmware(alarm_duration=30.0, init_hardware=False)
+    fw.state = State.AWAY
+    try:
+        fw._trigger_alarm(source="intrusion", details="test")
+        assert fw.alarm_active is True
+        assert fw.silence_alarm() is True
+        assert fw.alarm_active is False
+        assert fw.state == State.AWAY
+    finally:
+        fw.stop()
+
+
+def test_media_prune_old_keeps_recent_and_protected(tmp_path):
+    from media import MediaCapture
+
+    mc = MediaCapture(snapshot_dir=tmp_path)
+    created = []
+    for i in range(6):
+        p = tmp_path / f"clip_{i}.mp4"
+        p.write_bytes(b"data")
+        created.append(p)
+        time.sleep(0.01)
+
+    # Protect the oldest file (simulating offline_queue.db reference), keep 2 newest
+    removed = mc.prune_old(keep=2, protected_paths=[str(created[0])])
+    assert removed == 3
+    assert created[0].exists()
+    assert created[4].exists() and created[5].exists()
+    assert not created[1].exists()
+
+
+def test_silence_endpoint_and_user_scoped_contacts(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "silence_contacts.db"))
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-0123456789-0123456789-0123456789")
+    monkeypatch.delenv("S3_BUCKET", raising=False)
+
+    from app.database import reset_db
+    from app.limiter import limiter
+    from app.main import app
+
+    reset_db()
+    limiter.reset()
+
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/api/auth/register",
+            json={"full_name": "Owner A", "phone": "09170000001", "password": "password123"},
+        )
+        r2 = client.post(
+            "/api/auth/register",
+            json={"full_name": "Buyer B", "phone": "09170000002", "password": "password123"},
+        )
+        hdr_a = {"Authorization": f"Bearer {r1.json()['access_token']}"}
+        hdr_b = {"Authorization": f"Bearer {r2.json()['access_token']}"}
+
+        # Owner A binds device & adds a private emergency contact
+        dev_id, dev_sec = "rs_silence_dev_01", "secret_key_for_silence_test"
+        assert client.post(
+            "/api/devices",
+            headers=hdr_a,
+            json={"device_id": dev_id, "secret": dev_sec, "name": "Room A"},
+        ).status_code == 201
+        d_hdr = {"X-Device-Id": dev_id, "X-Device-Key": dev_sec}
+
+        assert client.post(
+            "/api/contacts",
+            headers=hdr_a,
+            json={"name": "Mom", "phone": "09171112222"},
+        ).status_code == 201
+
+        # Buyer B cannot see Owner A's contacts
+        assert client.get("/api/contacts", headers=hdr_b).json() == []
+        # Pi config sync receives Owner A's contact
+        cfg = client.get("/api/device/config", headers=d_hdr).json()
+        assert len(cfg["contacts"]) == 1 and cfg["contacts"][0]["name"] == "Mom"
+
+        # Pi reports alarm_active=True -> Home status reflects alarm_active=True
+        hb_on = client.post(
+            "/api/device/heartbeat",
+            headers=d_hdr,
+            json={"firmware": "1.0.0", "alarm_active": True},
+        )
+        assert hb_on.status_code == 200 and hb_on.json()["silence_alarm"] is False
+        st = client.get("/api/device/status", headers=hdr_a).json()
+        assert st["alarm_active"] is True
+
+        # Owner taps Silence Buzzer -> next Pi heartbeat receives silence_alarm=True
+        sil = client.post("/api/device/silence", headers=hdr_a)
+        assert sil.status_code == 200 and sil.json()["alarm_active"] is False
+        hb_poll = client.post(
+            "/api/device/heartbeat",
+            headers=d_hdr,
+            json={"firmware": "1.0.0", "alarm_active": True},
+        )
+        assert hb_poll.json()["silence_alarm"] is True
+
+        # Pi confirms silenced=True -> silence flag clears
+        hb_ack = client.post(
+            "/api/device/heartbeat",
+            headers=d_hdr,
+            json={"firmware": "1.0.0", "alarm_active": False, "silenced": True},
+        )
+        assert hb_ack.json()["silence_alarm"] is False
+
+
+
 
