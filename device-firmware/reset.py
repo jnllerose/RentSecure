@@ -26,9 +26,10 @@ TO_WIPE = [
     HERE / ".backup",
 ]
 
-# Owner-specific face model only — the YOLO person detector and Haar cascade
-# are shared and must survive an ownership transfer.
+# Owner-specific face data only — shared YOLO, YuNet, SFace ONNX, and Haar
+# models must survive an ownership transfer.
 FACE_MODEL = [
+    HERE / "models" / "face_embeddings.npz",
     HERE / "models" / "face_recognizer.yml",
     HERE / "models" / "face_labels.json",
 ]

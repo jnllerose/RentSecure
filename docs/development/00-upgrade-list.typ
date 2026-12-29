@@ -43,14 +43,16 @@ materials stay fully aligned with the deployed system.
   auto-disarm to `HOME` and sync via `POST /api/device/mode`; unknown/masked
   persons trigger an immediate alarm (`0 s` extra wait); non-human heat filters
   silently and resumes `DOOR_WATCH` after an 8 s cooldown.
-- *IR camera color-profile compensation (`models.py`, `train_on_device.py`)* —
-  automatic IR/low-light/magenta-cast detection converts dark/tinted IR frames
-  to CLAHE-normalized grayscale-BGR before YOLOv8n (`person_conf = 0.26`).
-  LBPH face recognition and Haar detection replace global `equalizeHist` with
-  local *CLAHE* (`clipLimit=2.0, tileGridSize=(8,8)`) + 3×3 Gaussian denoise,
-  and face detection is gated strictly inside the upper 70% of YOLO `person`
-  bounding boxes with contrast rejection (`std >= 14.0`, `threshold = 60.0`) to
-  eliminate wall false positives.
+- *YuNet + SFace 128-D neural face recognition & IR compensation (`models.py`,
+  `train_on_device.py`)* — automatic IR/low-light/magenta-cast detection
+  converts dark/tinted IR frames to CLAHE-normalized grayscale-BGR before
+  YOLOv8n (`person_conf = 0.26`). Face recognition upgraded from pixel-texture
+  LBPH (which overlapped between owner and strangers under IR lighting) to
+  OpenCV *YuNet* 5-point landmark alignment + *SFace* 128-D cosine embeddings
+  (`face_embeddings.npz`, cosine cutoff `>= 0.42`, ~50–70 point separation
+  between enrolled owners and strangers), gated strictly inside YOLO `person`
+  bounding boxes (with CLAHE LBPH retained as fallback when ONNX models are
+  absent).
 - *8-second MP4 intrusion clips (`media.py`, `cloud.py`)* — on confirmed
   intrusion, the Pi uploads the verification snapshot and posts the alert
   immediately (`t = 0 s`), then records an 8 s `.mp4` clip via `PyavOutput`

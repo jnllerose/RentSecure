@@ -496,12 +496,263 @@ class PersonDetector:
 
 
 # ---------------------------------------------------------------------------
+# Neural face recognition — OpenCV YuNet + SFace (128-D cosine embeddings)
+# ---------------------------------------------------------------------------
+def resolve_sface_models():
+    """Return (yunet_path, sface_path) if both OpenCV Zoo ONNX models exist, else None."""
+    here = Path(__file__).resolve().parent
+    yn_cfg = Path(MODELS.get("face_yunet", "models/face_detection_yunet_2023mar.onnx"))
+    sf_cfg = Path(MODELS.get("face_sface", "models/face_recognition_sface_2021dec.onnx"))
+    yn = yn_cfg if yn_cfg.is_absolute() else (here / yn_cfg)
+    sf = sf_cfg if sf_cfg.is_absolute() else (here / sf_cfg)
+    if not yn.exists() and yn_cfg.exists():
+        yn = yn_cfg
+    if not sf.exists() and sf_cfg.exists():
+        sf = sf_cfg
+    if yn.exists() and sf.exists() and hasattr(cv2, "FaceDetectorYN") and hasattr(cv2, "FaceRecognizerSF"):
+        return yn, sf
+    return None
+
+
+_yunet_detectors: dict[tuple[str, float], object] = {}
+
+
+def detect_faces_yunet(image, yunet_path=None, score_threshold: float = 0.72):
+    """Detect faces with YuNet and return [(x, y, w, h), ...] sorted largest first."""
+    if image is None or image.size == 0:
+        return []
+    pair = resolve_sface_models()
+    yn = Path(yunet_path) if yunet_path else (pair[0] if pair else None)
+    if yn is None or not yn.exists() or not hasattr(cv2, "FaceDetectorYN"):
+        return detect_faces(image)
+    h, w = image.shape[:2]
+    if h < 48 or w < 48:
+        return []
+    key = (str(yn), float(score_threshold))
+    det = _yunet_detectors.get(key)
+    if det is None:
+        det = cv2.FaceDetectorYN.create(str(yn), "", (w, h), float(score_threshold), 0.3, 50)
+        _yunet_detectors[key] = det
+    det.setInputSize((w, h))
+    _, faces = det.detect(image)
+    if faces is None or len(faces) == 0:
+        return []
+    boxes = []
+    for f in faces:
+        x, y, fw, fh = int(f[0]), int(f[1]), int(f[2]), int(f[3])
+        x = max(0, x)
+        y = max(0, y)
+        fw = min(w - x, fw)
+        fh = min(h - y, fh)
+        if fw >= 36 and fh >= 36:
+            boxes.append((x, y, fw, fh))
+    boxes.sort(key=lambda b: b[2] * b[3], reverse=True)
+    return boxes
+
+
+class SFaceRecognizer:
+    """128-D neural face recognizer using OpenCV YuNet + SFace ONNX models.
+
+    Exposes the same interface as FaceRecognizer, mapping cosine similarity in
+    [-1, 1] to distance = (1 - cosine) * 100 (lower = better match).
+    """
+
+    backend = "sface"
+
+    def __init__(
+        self,
+        embeddings_path=None,
+        labels_path=None,
+        cosine_threshold=None,
+        yunet_path=None,
+        sface_path=None,
+        score_threshold: float = 0.72,
+    ):
+        import threading
+
+        pair = resolve_sface_models()
+        if pair is None and not (yunet_path and sface_path):
+            raise FileNotFoundError("YuNet/SFace ONNX models not found")
+        self.yunet_path = str(yunet_path or pair[0])
+        self.sface_path = str(sface_path or pair[1])
+        self.cosine_threshold = float(
+            MODELS.get("face_sface_cosine_threshold", 0.42)
+            if cosine_threshold is None
+            else cosine_threshold
+        )
+        # Convert cosine threshold -> distance threshold so firmware consensus math matches
+        self.threshold = round((1.0 - self.cosine_threshold) * 100.0, 1)
+        self.centroid_floor = max(0.32, self.cosine_threshold - 0.06)
+        self.size = 112
+        self.score_threshold = float(score_threshold)
+        self._lock = threading.Lock()
+        self.detector = cv2.FaceDetectorYN.create(
+            self.yunet_path, "", (640, 480), self.score_threshold, 0.3, 50
+        )
+        self.recognizer = cv2.FaceRecognizerSF.create(self.sface_path, "")
+        self.labels: dict[int, str] = {}
+        self.centroids: dict[int, np.ndarray] = {}
+        self.prototypes: dict[int, np.ndarray] = {}
+        if embeddings_path is not None:
+            self.load(embeddings_path, labels_path)
+
+    def load(self, embeddings_path, labels_path=None):
+        p = Path(embeddings_path)
+        if not p.exists():
+            raise FileNotFoundError(f"Face embeddings file not found: {p}")
+        data = np.load(str(p), allow_pickle=False)
+        self.centroids = {}
+        self.prototypes = {}
+        for key in data.files:
+            if key.startswith("centroid_"):
+                lid = int(key.split("_", 1)[1])
+                vec = data[key].astype(np.float32).reshape(-1)
+                norm = float(np.linalg.norm(vec))
+                if norm > 1e-8:
+                    self.centroids[lid] = vec / norm
+            elif key.startswith("protos_"):
+                lid = int(key.split("_", 1)[1])
+                mat = data[key].astype(np.float32)
+                if mat.ndim == 1:
+                    mat = mat.reshape(1, -1)
+                norms = np.linalg.norm(mat, axis=1, keepdims=True)
+                self.prototypes[lid] = mat / np.maximum(norms, 1e-8)
+        if not self.centroids:
+            raise ValueError(f"No face centroids found in {p}")
+        if labels_path is not None:
+            self.labels = load_labels_file(labels_path)
+        return self
+
+    def match_embedding(self, feat: np.ndarray) -> tuple[int, float, str, bool, float]:
+        """Match one L2-normalized 128-D embedding against all enrolled people.
+
+        Returns (label_id, distance, name, is_match, best_score).
+        """
+        vec = feat.astype(np.float32).reshape(-1)
+        norm = float(np.linalg.norm(vec))
+        if norm <= 1e-8 or not self.centroids:
+            return -1, 100.0, "unknown", False, 0.0
+        vec = vec / norm
+
+        best_lid = -1
+        best_score = -1.0
+        best_centroid_cos = -1.0
+        for lid, centroid in self.centroids.items():
+            cos_c = float(np.dot(vec, centroid))
+            protos = self.prototypes.get(lid)
+            if protos is not None and len(protos) > 0:
+                sims = protos @ vec
+                top_k = np.sort(sims)[-min(3, len(sims)):]
+                top_mean = float(np.mean(top_k))
+                score = 0.6 * cos_c + 0.4 * top_mean
+            else:
+                score = cos_c
+            if score > best_score:
+                best_score = score
+                best_centroid_cos = cos_c
+                best_lid = lid
+
+        dist = max(0.0, (1.0 - best_score) * 100.0)
+        is_match = (
+            best_score >= self.cosine_threshold
+            and best_centroid_cos >= self.centroid_floor
+        )
+        name = self.labels.get(best_lid, "id_%d" % best_lid) if is_match else "unknown"
+        return int(best_lid), float(dist), name, bool(is_match), float(best_score)
+
+    def _detect_and_match(self, roi, offset_x: int = 0, offset_y: int = 0):
+        if roi is None or roi.size == 0:
+            return []
+        h, w = roi.shape[:2]
+        if h < 48 or w < 48:
+            return []
+        with self._lock:
+            self.detector.setInputSize((w, h))
+            _, faces = self.detector.detect(roi)
+            if faces is None or len(faces) == 0:
+                return []
+            results = []
+            for f in faces:
+                fx, fy, fw, fh = int(f[0]), int(f[1]), int(f[2]), int(f[3])
+                if fw < 36 or fh < 36:
+                    continue
+                aligned = self.recognizer.alignCrop(roi, f)
+                raw_gray = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
+                if float(np.std(raw_gray)) < 12.0:
+                    continue
+                feat = self.recognizer.feature(aligned)
+                sharp = FaceRecognizer.sharpness(aligned, self.size)
+                lid, dist, name, is_match, score = self.match_embedding(feat)
+                results.append({
+                    "box": (offset_x + max(0, fx), offset_y + max(0, fy), int(fw), int(fh)),
+                    "label": lid,
+                    "distance": round(dist, 1),
+                    "cosine": round(score, 3),
+                    "name": name,
+                    "match": is_match,
+                    "sharpness": round(sharp, 1),
+                })
+        return results
+
+    def recognize_faces(self, frame):
+        return self._detect_and_match(frame, 0, 0)
+
+    def recognize_person_faces(self, frame, person_boxes):
+        """Run YuNet + SFace ONLY inside the upper region of YOLO person boxes."""
+        if not person_boxes:
+            return []
+        h_img, w_img = frame.shape[:2]
+        results = []
+        for det in person_boxes:
+            x1, y1, x2, y2 = int(det[0]), int(det[1]), int(det[2]), int(det[3])
+            bw = max(1, x2 - x1)
+            bh = max(1, y2 - y1)
+            rx1 = max(0, x1 - int(bw * 0.1))
+            rx2 = min(w_img, x2 + int(bw * 0.1))
+            ry1 = max(0, y1 - int(bh * 0.1))
+            ry2 = min(h_img, y1 + int(bh * 0.7))
+            if rx2 - rx1 < 48 or ry2 - ry1 < 48:
+                continue
+            results.extend(self._detect_and_match(frame[ry1:ry2, rx1:rx2], rx1, ry1))
+        return results
+
+    def recognize_largest_face(self, frame, person_boxes=None):
+        results = (
+            self.recognize_person_faces(frame, person_boxes)
+            if person_boxes is not None
+            else self.recognize_faces(frame)
+        )
+        if not results:
+            return None
+        best = max(results, key=lambda r: r["box"][2] * r["box"][3])
+        return best["box"], best["label"], best["distance"], best["name"], best["match"]
+
+    @staticmethod
+    def annotate(image, results):
+        return FaceRecognizer.annotate(image, results)
+
+
+# ---------------------------------------------------------------------------
 # Convenience builders (paths come from config.MODELS)
 # ---------------------------------------------------------------------------
 def load_face_recognizer(path=None, labels=None, threshold=None):
+    """Load SFace neural recognizer when ONNX models + embeddings exist, else LBPH."""
+    labels_path = labels if labels is not None else MODELS.get("face_labels")
+    if path is None:
+        here = Path(__file__).resolve().parent
+        emb_cfg = Path(MODELS.get("face_embeddings", "models/face_embeddings.npz"))
+        emb_path = emb_cfg if emb_cfg.is_absolute() else (here / emb_cfg)
+        if not emb_path.exists() and emb_cfg.exists():
+            emb_path = emb_cfg
+        if resolve_sface_models() is not None and emb_path.exists():
+            return SFaceRecognizer(
+                embeddings_path=emb_path,
+                labels_path=labels_path,
+                cosine_threshold=threshold,
+            )
     return FaceRecognizer(
         path or MODELS["face_recognizer"],
-        labels if labels is not None else MODELS.get("face_labels"),
+        labels_path,
         threshold=threshold,
     )
 

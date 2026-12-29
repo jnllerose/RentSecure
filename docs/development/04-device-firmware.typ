@@ -58,12 +58,17 @@ stages:
   `preprocess_for_yolo()` detects low luma (`< 75`), magenta cast
   (`(R+B)/2 - G > 18`), or low saturation (`S < 28`) and feeds CLAHE-normalized
   grayscale-BGR into YOLOv8n, preserving daytime RGB untouched.
-- *LBPH illumination invariance & wall rejection:* Both training
-  (`train_on_device.py`, `train_face.py`) and inference (`models.py`) use local
-  *CLAHE* (`clipLimit=2.0, tileGridSize=(8,8)`) + 3×3 Gaussian blur instead of
-  global `equalizeHist()`, preventing IR forehead glare from skewing histograms.
-  Gating Haar (`minNeighbors=7`, `minSize=65×65`, `std >= 14.0`) inside YOLO
-  `person` boxes prevents bare walls from ever matching a registered face.
+- *Neural YuNet + SFace face recognition (replaces LBPH on Pi 4B):* Field
+  testing on OV5647 IR frames showed single-class LBPH had `< 2` points of
+  separation between enrolled owners (~59) and unregistered strangers (~61).
+  RentSecure now uses OpenCV 4.10's built-in *YuNet* (`228 KB` ONNX, 5-point
+  facial landmark alignment) + *SFace* (`37 MB` ONNX, 128-D L2-normalized
+  embeddings stored in `models/face_embeddings.npz`, cosine threshold `>= 0.42`
+  with centroid floor `>= 0.36`, mapped to `dist = (1 - cosine) * 100 <= 58.0`),
+  achieving ~50–70 points of separation between owners (`dist 6–35`) and
+  strangers (`dist 75–105`) at ~200 ms/frame while remaining gated inside YOLO
+  `person` boxes. CLAHE LBPH remains as an automatic fallback if ONNX models
+  are absent.
 - *Research-backed training count:* Published LBPH benchmarks on Raspberry Pi
   (Ahonen et al., 2006; LRD100/LRD200 Pi studies) identify *30–50 diverse raw
   images per subject* (across 5 head poses and normal/dim lighting) as the

@@ -387,7 +387,11 @@ class CloudSync:
             if delete_face or status in ("pending", "capturing", "in_progress", "training"):
                 return
             faces = list_registered_faces()
-            if faces and Path(MODELS["face_recognizer"]).exists():
+            has_model = (
+                Path(MODELS.get("face_embeddings", "models/face_embeddings.npz")).exists()
+                or Path(MODELS["face_recognizer"]).exists()
+            )
+            if faces and has_model:
                 total = sum(f["image_count"] for f in faces)
                 self.client.report_face_status("trained", total, faces=faces)
         except Exception as e:
@@ -543,7 +547,10 @@ class CloudSync:
             if timed_out and not self._preview_stop.is_set():
                 # Clear stale 'pending' status on backend so preview doesn't reopen forever
                 faces = list_registered_faces()
-                has_model = Path(MODELS["face_recognizer"]).exists()
+                has_model = (
+                    Path(MODELS.get("face_embeddings", "models/face_embeddings.npz")).exists()
+                    or Path(MODELS["face_recognizer"]).exists()
+                )
                 total = sum(f["image_count"] for f in faces)
                 self.client.report_face_status(
                     "trained" if (has_model and faces) else "not_enrolled",

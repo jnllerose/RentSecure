@@ -84,7 +84,9 @@ def capture_faces(
     import cv2
     from picamera2 import Picamera2
 
-    from models import largest_face
+    from models import detect_faces_yunet, largest_face, resolve_sface_models
+
+    use_yunet = resolve_sface_models() is not None
 
     out_dir = _staging_dir() if name is None else (Path(TRAINING["face_dir"]) / _safe_name(name))
     if name is None and out_dir.exists():
@@ -117,7 +119,11 @@ def capture_faces(
             box = None
 
             if now - last_save >= interval:
-                box = largest_face(frame)
+                if use_yunet:
+                    boxes = detect_faces_yunet(frame)
+                    box = boxes[0] if boxes else None
+                else:
+                    box = largest_face(frame)
                 if box is not None:
                     fname = out_dir / ("face_%d.jpg" % int(time.time() * 1000))
                     cv2.imwrite(str(fname), frame)
@@ -201,10 +207,11 @@ def delete_registered_face(name: str):
             shutil.rmtree(safe_target, ignore_errors=True)
 
     faces = list_registered_faces()
+    emb_path = Path(MODELS.get("face_embeddings", "models/face_embeddings.npz"))
     model_path = Path(MODELS["face_recognizer"])
     labels_path = Path(MODELS["face_labels"])
     if not faces:
-        for p in (model_path, labels_path):
+        for p in (emb_path, model_path, labels_path):
             try:
                 p.unlink(missing_ok=True)
             except Exception:

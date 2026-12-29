@@ -112,12 +112,14 @@ automatically disarms the alarm without needing your phone.
 
 === Recommended Enrollment Tips (Best Day & Night IR Accuracy)
 - Enroll *50 frames per person* (the app collects 50 automatically over ~20–35 s
-  and augments them to 100 samples with CLAHE lighting normalization).
+  and builds aligned 128-D *YuNet + SFace* neural face embeddings locally on
+  the Pi).
 - Stand at normal doorway distance (~0.6–1.5 m) facing the camera.
 - Slowly turn your head slightly *left, right, slightly up, slightly down, and
   center* while frames are collected so multiple angles are captured.
-- Avoid extreme glare directly behind your head; the Pi's CLAHE pipeline handles
-  daytime RGB, twilight, and night IR automatically.
+- Avoid extreme glare directly behind your head; the Pi's neural alignment and
+  IR/CLAHE person pipeline handle daytime RGB, twilight, and night IR
+  automatically.
 
 === Online Enrollment (via Cloud)
 + Open *Devices* → tap *Enroll Face* to open the live camera preview.

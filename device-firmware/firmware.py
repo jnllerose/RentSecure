@@ -239,7 +239,11 @@ class Firmware:
             rec = load_face_recognizer()
             with self._face_lock:
                 self.face = rec
-            print("[firmware] face recognizer loaded:", MODELS["face_recognizer"])
+            backend = getattr(rec, "backend", "lbph")
+            print(
+                "[firmware] face recognizer loaded: %s (threshold=%.1f)"
+                % (backend, float(getattr(rec, "threshold", 60.0)))
+            )
             return True
         except Exception as e:
             with self._face_lock:
