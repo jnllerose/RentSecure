@@ -42,6 +42,14 @@
       "expo-web-browser",
       "expo-video",
       [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow RentSecure to save security snapshots and clips to your gallery.",
+          "savePhotosPermission": "Allow RentSecure to save security snapshots and clips to your gallery.",
+          "granularPermissions": ["photo", "video"]
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Allow RentSecure to scan your device pairing QR code."

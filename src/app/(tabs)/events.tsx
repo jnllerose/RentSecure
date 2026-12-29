@@ -1,11 +1,12 @@
-
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,6 +15,8 @@ import {
   View,
 } from 'react-native';
 import { api, type EventType, type SecurityEvent } from '@/lib/api';
+import { downloadMediaToGallery } from '@/lib/media-download';
+import { useAppTheme, type AppColors } from '@/lib/theme-context';
 
 type FilterType = 'All' | EventType;
 
@@ -24,8 +27,28 @@ const filters: FilterType[] = [
   'Device Status',
 ];
 
-function MediaImage({ objectKey }: { objectKey: string }) {
+type FullscreenImageData = {
+  url: string;
+  objectKey: string;
+  title: string;
+  subtitle: string;
+};
+
+function MediaImage({
+  objectKey,
+  title,
+  subtitle,
+  onOpenFullscreen,
+  colors,
+}: {
+  objectKey: string;
+  title: string;
+  subtitle: string;
+  onOpenFullscreen: (data: FullscreenImageData) => void;
+  colors: AppColors;
+}) {
   const [url, setUrl] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -40,31 +63,203 @@ function MediaImage({ objectKey }: { objectKey: string }) {
     };
   }, [objectKey]);
 
+  async function onDownload() {
+    if (!url || downloading) return;
+    setDownloading(true);
+    try {
+      const res = await downloadMediaToGallery(url, objectKey, 'image');
+      Alert.alert(
+        'Image Saved',
+        res.savedToGallery
+          ? 'Snapshot saved to your device gallery.'
+          : 'Snapshot opened for download.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Download Failed',
+        error instanceof Error ? error.message : 'Could not save snapshot.'
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   if (!url) return null;
-  return <Image source={{ uri: url }} style={styles.mediaImage} />;
+
+  return (
+    <View style={mediaStyles.wrap}>
+      <Pressable
+        onPress={() => onOpenFullscreen({ url, objectKey, title, subtitle })}
+        style={mediaStyles.imageFrame}
+        accessibilityRole="button"
+        accessibilityLabel="View snapshot full screen"
+      >
+        <Image source={{ uri: url }} style={mediaStyles.mediaImage} />
+        <View style={mediaStyles.expandBadge}>
+          <Ionicons name="expand-outline" size={14} color="#FFFFFF" />
+          <Text style={mediaStyles.expandBadgeText}>Full screen</Text>
+        </View>
+      </Pressable>
+
+      <View style={mediaStyles.mediaActionRow}>
+        <Text style={[mediaStyles.caption, { color: colors.muted }]}>
+          Event snapshot
+        </Text>
+        <View style={mediaStyles.actionBtns}>
+          <Pressable
+            style={[
+              mediaStyles.actionChip,
+              {
+                backgroundColor: colors.cardAlt,
+                borderColor: colors.border,
+              },
+            ]}
+            onPress={() =>
+              onOpenFullscreen({ url, objectKey, title, subtitle })
+            }
+          >
+            <Ionicons
+              name="expand-outline"
+              size={13}
+              color={colors.textSecondary}
+            />
+            <Text
+              style={[
+                mediaStyles.actionChipText,
+                { color: colors.textSecondary },
+              ]}
+            >
+              View
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              mediaStyles.actionChip,
+              {
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primarySoft,
+              },
+              downloading && { opacity: 0.6 },
+            ]}
+            onPress={() => void onDownload()}
+            disabled={downloading}
+          >
+            {downloading ? (
+              <ActivityIndicator size={12} color={colors.primarySoftText} />
+            ) : (
+              <Ionicons
+                name="download-outline"
+                size={13}
+                color={colors.primarySoftText}
+              />
+            )}
+            <Text
+              style={[
+                mediaStyles.actionChipText,
+                { color: colors.primarySoftText },
+              ]}
+            >
+              {downloading ? 'Saving…' : 'Save Photo'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
 }
 
-function MediaVideoPlayer({ uri }: { uri: string }) {
+function MediaVideoPlayer({
+  uri,
+  objectKey,
+  colors,
+}: {
+  uri: string;
+  objectKey: string;
+  colors: AppColors;
+}) {
+  const [downloading, setDownloading] = useState(false);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
   });
 
+  async function onDownload() {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const res = await downloadMediaToGallery(uri, objectKey, 'video');
+      Alert.alert(
+        'Video Saved',
+        res.savedToGallery
+          ? '8s intrusion clip saved to your device gallery.'
+          : 'Video clip opened for download.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Download Failed',
+        error instanceof Error ? error.message : 'Could not save video clip.'
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
-    <View style={styles.videoWrap}>
+    <View style={mediaStyles.wrap}>
       <VideoView
         player={player}
-        style={styles.mediaVideo}
+        style={mediaStyles.mediaVideo}
         contentFit="contain"
         nativeControls
         fullscreenOptions={{ enable: true }}
         surfaceType="textureView"
       />
-      <Text style={styles.videoCaption}>8s intrusion clip</Text>
+      <View style={mediaStyles.mediaActionRow}>
+        <Text style={[mediaStyles.caption, { color: colors.muted }]}>
+          8s intrusion clip
+        </Text>
+        <Pressable
+          style={[
+            mediaStyles.actionChip,
+            {
+              backgroundColor: colors.primarySoft,
+              borderColor: colors.primarySoft,
+            },
+            downloading && { opacity: 0.6 },
+          ]}
+          onPress={() => void onDownload()}
+          disabled={downloading}
+        >
+          {downloading ? (
+            <ActivityIndicator size={12} color={colors.primarySoftText} />
+          ) : (
+            <Ionicons
+              name="download-outline"
+              size={13}
+              color={colors.primarySoftText}
+            />
+          )}
+          <Text
+            style={[
+              mediaStyles.actionChipText,
+              { color: colors.primarySoftText },
+            ]}
+          >
+            {downloading ? 'Saving…' : 'Save Video'}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
 
-function MediaVideo({ objectKey }: { objectKey: string }) {
+function MediaVideo({
+  objectKey,
+  colors,
+}: {
+  objectKey: string;
+  colors: AppColors;
+}) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -81,14 +276,20 @@ function MediaVideo({ objectKey }: { objectKey: string }) {
   }, [objectKey]);
 
   if (!url) return null;
-  return <MediaVideoPlayer uri={url} />;
+  return <MediaVideoPlayer uri={url} objectKey={objectKey} colors={colors} />;
 }
 
 export default function EventsScreen() {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [filter, setFilter] = useState<FilterType>('All');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [fullscreenImage, setFullscreenImage] =
+    useState<FullscreenImageData | null>(null);
+  const [modalSaving, setModalSaving] = useState(false);
 
   const loadEvents = useCallback(async (silent = false) => {
     try {
@@ -137,10 +338,35 @@ export default function EventsScreen() {
     }
   }
 
+  async function onSaveFullscreenImage() {
+    if (!fullscreenImage || modalSaving) return;
+    setModalSaving(true);
+    try {
+      const res = await downloadMediaToGallery(
+        fullscreenImage.url,
+        fullscreenImage.objectKey,
+        'image'
+      );
+      Alert.alert(
+        'Image Saved',
+        res.savedToGallery
+          ? 'Snapshot saved to your device gallery.'
+          : 'Snapshot opened for download.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Download Failed',
+        error instanceof Error ? error.message : 'Could not save snapshot.'
+      );
+    } finally {
+      setModalSaving(false);
+    }
+  }
+
   function clearHistory() {
     Alert.alert(
       'Clear Event History?',
-      'This permanently deletes all events saved for this app.',
+      'This permanently deletes all events saved for this account.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -172,11 +398,7 @@ export default function EventsScreen() {
 
   function formatDate(value: string) {
     const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-      return value;
-    }
-
+    if (Number.isNaN(date.getTime())) return value;
     return date.toLocaleString([], {
       month: 'short',
       day: 'numeric',
@@ -186,16 +408,13 @@ export default function EventsScreen() {
     });
   }
 
-  function getEventIcon(type: EventType) {
-    if (type === 'Intrusion') return '⚠';
-    if (type === 'Voice SOS') return '☎';
-    return '◉';
-  }
-
-  function getEventColor(type: EventType) {
-    if (type === 'Intrusion') return '#B45335';
-    if (type === 'Voice SOS') return '#7B4BA1';
-    return '#287252';
+  function getEventVisual(type: EventType): {
+    icon: keyof typeof Ionicons.glyphMap;
+    color: string;
+  } {
+    if (type === 'Intrusion') return { icon: 'warning', color: '#D65A38' };
+    if (type === 'Voice SOS') return { icon: 'mic', color: '#8F5BC2' };
+    return { icon: 'shield-checkmark', color: colors.primary };
   }
 
   return (
@@ -204,14 +423,18 @@ export default function EventsScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={colors.primary}
+          />
         }
       >
         <View style={styles.topRow}>
           <View style={styles.headingArea}>
             <Text style={styles.heading}>Event History</Text>
             <Text style={styles.subtitle}>
-              Review recorded security events.
+              Inspect snapshots, 8 s clips &amp; activity logs.
             </Text>
           </View>
 
@@ -222,9 +445,13 @@ export default function EventsScreen() {
         </View>
 
         <View style={styles.infoCard}>
-          <Text style={styles.infoTitle}>Your security timeline</Text>
+          <View style={styles.infoHeader}>
+            <Ionicons name="albums-outline" size={18} color="#7CE0B1" />
+            <Text style={styles.infoTitle}>Security Timeline</Text>
+          </View>
           <Text style={styles.infoText}>
-            Events from this app and the security device are shown here.
+            Tap any snapshot to view full screen, or use Save Photo / Save Video
+            to keep evidence directly in your gallery.
           </Text>
         </View>
 
@@ -267,12 +494,17 @@ export default function EventsScreen() {
 
         {loading ? (
           <View style={styles.emptyCard}>
-            <ActivityIndicator size="large" color="#287252" />
-            <Text style={styles.emptyTitle}>Loading events...</Text>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={styles.emptyTitle}>Loading events…</Text>
           </View>
         ) : visibleEvents.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>◷</Text>
+            <Ionicons
+              name="time-outline"
+              size={34}
+              color={colors.muted}
+              style={{ marginBottom: 10 }}
+            />
             <Text style={styles.emptyTitle}>No events found</Text>
             <Text style={styles.emptyText}>
               {filter === 'All'
@@ -281,63 +513,83 @@ export default function EventsScreen() {
             </Text>
           </View>
         ) : (
-          visibleEvents.map((event) => (
-            <View key={event.id} style={styles.eventCard}>
-              <View
-                style={[
-                  styles.eventIcon,
-                  {
-                    backgroundColor:
-                      getEventColor(event.type) + '18',
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.eventIconText,
-                    { color: getEventColor(event.type) },
-                  ]}
-                >
-                  {getEventIcon(event.type)}
-                </Text>
-              </View>
+          visibleEvents.map((event) => {
+            const visual = getEventVisual(event.type);
+            const formattedDate = formatDate(event.created_at);
+            return (
+              <View key={event.id} style={styles.eventCard}>
+                <View style={styles.cardTopRow}>
+                  <View
+                    style={[
+                      styles.eventIcon,
+                      { backgroundColor: visual.color + '20' },
+                    ]}
+                  >
+                    <Ionicons
+                      name={visual.icon}
+                      size={20}
+                      color={visual.color}
+                    />
+                  </View>
 
-              <View style={styles.eventInfo}>
-                <View style={styles.eventTitleRow}>
-                  <Text style={styles.eventTitle}>
-                    {event.title}
-                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventTitle}>{event.title}</Text>
+                    <View style={styles.metaLine}>
+                      <Text style={[styles.eventType, { color: visual.color }]}>
+                        {event.type}
+                      </Text>
+                      <Text style={styles.metaDot}>·</Text>
+                      <Text style={styles.eventDate}>{formattedDate}</Text>
+                    </View>
+                  </View>
                 </View>
 
-                <Text style={styles.eventType}>{event.type}</Text>
+                <Text style={styles.eventDetails}>{event.details}</Text>
 
-                <Text style={styles.eventDetails}>
-                  {event.details}
-                </Text>
-
-                {event.image_url != null && !event.image_url.endsWith('.mp4') && (
-                  <MediaImage objectKey={event.image_url} />
-                )}
+                {event.image_url != null &&
+                  !event.image_url.endsWith('.mp4') && (
+                    <MediaImage
+                      objectKey={event.image_url}
+                      title={event.title}
+                      subtitle={formattedDate}
+                      onOpenFullscreen={setFullscreenImage}
+                      colors={colors}
+                    />
+                  )}
 
                 {event.video_url != null ? (
-                  <MediaVideo objectKey={event.video_url} />
-                ) : event.image_url != null && event.image_url.endsWith('.mp4') ? (
-                  <MediaVideo objectKey={event.image_url} />
+                  <MediaVideo objectKey={event.video_url} colors={colors} />
+                ) : event.image_url != null &&
+                  event.image_url.endsWith('.mp4') ? (
+                  <MediaVideo objectKey={event.image_url} colors={colors} />
                 ) : null}
-
-                <Text style={styles.eventDate}>
-                  {formatDate(event.created_at)}
-                </Text>
 
                 {(event.type === 'Intrusion' || event.type === 'Voice SOS') && (
                   <View style={styles.ackRow}>
                     {event.acknowledged_at ? (
-                      <Text style={styles.ackBadge}>Acknowledged (Safe)</Text>
+                      <View style={styles.ackBadge}>
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={14}
+                          color={colors.primarySoftText}
+                        />
+                        <Text style={styles.ackBadgeText}>
+                          Acknowledged (Safe)
+                        </Text>
+                      </View>
                     ) : (
                       <Pressable
-                        style={styles.ackButton}
+                        style={({ pressed }) => [
+                          styles.ackButton,
+                          pressed && { opacity: 0.78 },
+                        ]}
                         onPress={() => void onAcknowledge(event.id)}
                       >
+                        <Ionicons
+                          name="shield-checkmark-outline"
+                          size={15}
+                          color="#FFFFFF"
+                        />
                         <Text style={styles.ackButtonText}>
                           I&apos;m safe · Silence buzzer &amp; stop SMS
                         </Text>
@@ -346,302 +598,436 @@ export default function EventsScreen() {
                   </View>
                 )}
               </View>
-            </View>
-          ))
+            );
+          })
         )}
 
-        <Text style={styles.footer}>
-          RentSecure • Shared event records
-        </Text>
+        <Text style={styles.footer}>RentSecure • Shared event records</Text>
       </ScrollView>
+
+      {/* Full-Screen Snapshot Viewer Modal */}
+      <Modal
+        visible={fullscreenImage !== null}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setFullscreenImage(null)}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
+          <View style={styles.modalHeader}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {fullscreenImage?.title}
+              </Text>
+              <Text style={styles.modalSub}>{fullscreenImage?.subtitle}</Text>
+            </View>
+
+            <Pressable
+              style={[styles.modalIconBtn, modalSaving && { opacity: 0.6 }]}
+              onPress={() => void onSaveFullscreenImage()}
+              disabled={modalSaving}
+              accessibilityRole="button"
+              accessibilityLabel="Save image to gallery"
+            >
+              {modalSaving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="download-outline" size={20} color="#FFFFFF" />
+              )}
+            </Pressable>
+
+            <Pressable
+              style={styles.modalIconBtn}
+              onPress={() => setFullscreenImage(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Close full screen viewer"
+            >
+              <Ionicons name="close" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+
+          <View style={styles.modalImageWrap}>
+            {fullscreenImage && (
+              <Image
+                source={{ uri: fullscreenImage.url }}
+                style={styles.modalImage}
+                resizeMode="contain"
+              />
+            )}
+          </View>
+
+          <View style={styles.modalFooter}>
+            <Pressable
+              style={[styles.modalSavePill, modalSaving && { opacity: 0.65 }]}
+              onPress={() => void onSaveFullscreenImage()}
+              disabled={modalSaving}
+            >
+              {modalSaving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="download-outline" size={18} color="#FFFFFF" />
+              )}
+              <Text style={styles.modalSaveText}>
+                {modalSaving ? 'Saving to Gallery…' : 'Save Photo to Gallery'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F7F6',
+const mediaStyles = StyleSheet.create({
+  wrap: {
+    marginTop: 12,
   },
-  content: {
-    padding: 20,
-    paddingTop: 56,
-    paddingBottom: 36,
-  },
-  topRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 22,
-  },
-  headingArea: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.3,
-    color: '#287252',
-    marginBottom: 7,
-  },
-  heading: {
-    fontSize: 30,
-    fontWeight: '800',
-    color: '#20392F',
-  },
-  subtitle: {
-    color: '#78877F',
-    fontSize: 13,
-    marginTop: 5,
-  },
-  countBadge: {
-    width: 66,
-    height: 66,
-    borderRadius: 19,
-    backgroundColor: '#DDEFE6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  countNumber: {
-    color: '#176548',
-    fontSize: 23,
-    fontWeight: '800',
-  },
-  countLabel: {
-    color: '#287252',
-    fontSize: 9,
-    fontWeight: '800',
-    marginTop: 1,
-  },
-  infoCard: {
-    backgroundColor: '#203F35',
-    padding: 18,
-    borderRadius: 18,
-    marginBottom: 25,
-  },
-  infoTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 7,
-  },
-  infoText: {
-    color: '#D2E1D9',
-    fontSize: 12,
-    lineHeight: 20,
-  },
-  sectionTitle: {
-    color: '#20392F',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  filterRow: {
-    gap: 8,
-    paddingTop: 13,
-    paddingBottom: 23,
-  },
-  filterButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+  imageFrame: {
+    position: 'relative',
     borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E9E4',
-  },
-  activeFilter: {
-    backgroundColor: '#287252',
-    borderColor: '#287252',
-  },
-  filterText: {
-    color: '#64736D',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  activeFilterText: {
-    color: '#FFFFFF',
-  },
-  eventsHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 13,
-  },
-  clearText: {
-    color: '#B45335',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  emptyCard: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 28,
-    borderRadius: 18,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E7ECE8',
-  },
-  emptyIcon: {
-    fontSize: 35,
-    color: '#8A9A91',
-    marginBottom: 10,
-  },
-  emptyTitle: {
-    color: '#24372F',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  emptyText: {
-    color: '#78877F',
-    fontSize: 12,
-    lineHeight: 19,
-    textAlign: 'center',
-    marginTop: 7,
-  },
-  eventCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 17,
-    padding: 15,
-    marginBottom: 11,
-    borderWidth: 1,
-    borderColor: '#E7ECE8',
-  },
-  eventIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  eventIconText: {
-    fontSize: 21,
-    fontWeight: '800',
-  },
-  eventInfo: {
-    flex: 1,
-  },
-  eventTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  eventTitle: {
-    flex: 1,
-    color: '#24372F',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  eventType: {
-    color: '#287252',
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 5,
-  },
-  eventDetails: {
-    color: '#64736D',
-    fontSize: 12,
-    lineHeight: 19,
-    marginTop: 5,
-  },
-  eventDate: {
-    color: '#8A9890',
-    fontSize: 11,
-    marginTop: 9,
-  },
-  ackRow: {
-    marginTop: 10,
-    alignItems: 'flex-start',
-  },
-  ackButton: {
-    backgroundColor: '#287252',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 9,
-  },
-  ackButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  ackBadge: {
-    color: '#176548',
-    backgroundColor: '#DDEFE6',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    fontSize: 11,
-    fontWeight: '700',
+    overflow: 'hidden',
+    backgroundColor: '#0F1420',
   },
   mediaImage: {
     width: '100%',
-    height: 160,
-    borderRadius: 10,
-    marginTop: 10,
-    backgroundColor: '#EDF1EE',
+    height: 185,
   },
-  videoWrap: {
-    marginTop: 10,
+  expandBadge: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(10, 18, 15, 0.76)',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  expandBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
   },
   mediaVideo: {
     width: '100%',
-    height: 200,
-    borderRadius: 10,
+    height: 210,
+    borderRadius: 12,
     backgroundColor: '#0F1420',
   },
-  videoCaption: {
-    color: '#78877F',
+  mediaActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    gap: 8,
+  },
+  caption: {
     fontSize: 11,
     fontWeight: '700',
-    marginTop: 5,
   },
-  testSection: {
-    marginTop: 28,
-    backgroundColor: '#EAF0EC',
-    borderRadius: 18,
-    padding: 16,
-  },
-  testDescription: {
-    color: '#64736D',
-    fontSize: 12,
-    lineHeight: 19,
-    marginTop: 6,
-    marginBottom: 12,
-  },
-  testButton: {
-    backgroundColor: '#FFFFFF',
-    padding: 13,
-    borderRadius: 12,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: '#DDE7E1',
-  },
-  disabledButton: {
-    opacity: 0.6,
-  },
-  testButtonText: {
-    textAlign: 'center',
-    color: '#245B45',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  backButton: {
-    backgroundColor: '#287252',
-    borderRadius: 14,
-    padding: 15,
+  actionBtns: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 22,
+    gap: 7,
   },
-  backButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
+  actionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    borderWidth: 1,
   },
-  footer: {
-    color: '#93A098',
+  actionChipText: {
     fontSize: 11,
-    textAlign: 'center',
-    marginTop: 23,
+    fontWeight: '800',
   },
 });
+
+const createStyles = (c: AppColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: c.bg,
+    },
+    content: {
+      padding: 20,
+      paddingTop: 56,
+      paddingBottom: 36,
+    },
+    topRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 20,
+    },
+    headingArea: {
+      flex: 1,
+      paddingRight: 10,
+    },
+    heading: {
+      fontSize: 30,
+      fontWeight: '800',
+      color: c.brand,
+      letterSpacing: -0.4,
+    },
+    subtitle: {
+      color: c.muted,
+      fontSize: 13,
+      marginTop: 4,
+    },
+    countBadge: {
+      minWidth: 66,
+      height: 64,
+      paddingHorizontal: 10,
+      borderRadius: 18,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    countNumber: {
+      color: c.primarySoftText,
+      fontSize: 22,
+      fontWeight: '800',
+    },
+    countLabel: {
+      color: c.primary,
+      fontSize: 9,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      marginTop: 1,
+    },
+    infoCard: {
+      backgroundColor: c.heroBg,
+      borderWidth: 1,
+      borderColor: c.heroBorder,
+      padding: 16,
+      borderRadius: 18,
+      marginBottom: 22,
+    },
+    infoHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 6,
+    },
+    infoTitle: {
+      color: c.heroText,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    infoText: {
+      color: c.heroSub,
+      fontSize: 12,
+      lineHeight: 19,
+    },
+    sectionTitle: {
+      color: c.text,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    filterRow: {
+      gap: 8,
+      paddingTop: 12,
+      paddingBottom: 20,
+    },
+    filterButton: {
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 11,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    activeFilter: {
+      backgroundColor: c.primary,
+      borderColor: c.primary,
+    },
+    filterText: {
+      color: c.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    activeFilterText: {
+      color: '#FFFFFF',
+    },
+    eventsHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    clearText: {
+      color: c.danger,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    emptyCard: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 30,
+      borderRadius: 18,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    emptyTitle: {
+      color: c.text,
+      fontSize: 16,
+      fontWeight: '800',
+    },
+    emptyText: {
+      color: c.muted,
+      fontSize: 12,
+      lineHeight: 19,
+      textAlign: 'center',
+      marginTop: 6,
+    },
+    eventCard: {
+      backgroundColor: c.card,
+      borderRadius: 18,
+      padding: 15,
+      marginBottom: 13,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    cardTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    eventIcon: {
+      width: 42,
+      height: 42,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    eventTitle: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    metaLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 3,
+      flexWrap: 'wrap',
+    },
+    eventType: {
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    metaDot: {
+      color: c.muted,
+      fontSize: 11,
+    },
+    eventDate: {
+      color: c.muted,
+      fontSize: 11,
+    },
+    eventDetails: {
+      color: c.textSecondary,
+      fontSize: 12,
+      lineHeight: 19,
+      marginTop: 10,
+    },
+    ackRow: {
+      marginTop: 12,
+      alignItems: 'flex-start',
+    },
+    ackButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: c.primary,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 10,
+    },
+    ackButtonText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    ackBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: c.primarySoft,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+    },
+    ackBadgeText: {
+      color: c.primarySoftText,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    footer: {
+      color: c.muted,
+      fontSize: 11,
+      textAlign: 'center',
+      marginTop: 20,
+    },
+    modalBackdrop: {
+      flex: 1,
+      justifyContent: 'space-between',
+      paddingTop: 48,
+      paddingBottom: 32,
+      paddingHorizontal: 16,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    modalTitle: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '800',
+    },
+    modalSub: {
+      color: 'rgba(255,255,255,0.72)',
+      fontSize: 12,
+      marginTop: 2,
+    },
+    modalIconBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: 'rgba(255,255,255,0.14)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    modalImageWrap: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginVertical: 16,
+    },
+    modalImage: {
+      width: '100%',
+      height: '100%',
+    },
+    modalFooter: {
+      alignItems: 'center',
+    },
+    modalSavePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: '#226E4E',
+      paddingHorizontal: 22,
+      paddingVertical: 13,
+      borderRadius: 14,
+    },
+    modalSaveText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+  });

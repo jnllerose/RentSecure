@@ -1,4 +1,4 @@
-
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
@@ -13,8 +13,12 @@ import {
   View,
 } from 'react-native';
 import { api, type Contact } from '@/lib/api';
+import { useAppTheme, type AppColors } from '@/lib/theme-context';
 
 export default function ContactsScreen() {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -26,6 +30,7 @@ export default function ContactsScreen() {
   const loadContacts = useCallback(async () => {
     setContacts(await api.getContacts());
   }, []);
+
   const visibleContacts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     if (!query) return contacts;
@@ -81,7 +86,6 @@ export default function ContactsScreen() {
     }
 
     if (saving) return;
-
     setSaving(true);
 
     try {
@@ -93,7 +97,6 @@ export default function ContactsScreen() {
           );
           return;
         }
-
         await api.createContact({ name: cleanName, phone: cleanPhone });
       } else {
         await api.updateContact(editingId, {
@@ -104,7 +107,7 @@ export default function ContactsScreen() {
 
       await loadContacts();
       clearForm();
-      Alert.alert('Success', 'Contact saved to the shared database.');
+      Alert.alert('Success', 'Contact saved and queued for device sync.');
     } catch (error) {
       console.error(error);
       Alert.alert(
@@ -134,11 +137,9 @@ export default function ContactsScreen() {
           onPress: async () => {
             try {
               await api.deleteContact(contact.id);
-
               if (editingId === contact.id) {
                 clearForm();
               }
-
               await loadContacts();
             } catch (error) {
               console.error(error);
@@ -163,16 +164,24 @@ export default function ContactsScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <Text style={styles.title}>Emergency Contacts</Text>
         <Text style={styles.subtitle}>
-          Manage the trusted people who can be contacted during an emergency.
+          Manage the trusted people notified by SMS during an alert.
         </Text>
 
         <View style={styles.infoCard}>
-          <Text style={styles.infoTitle}>
-            {contacts.length} of 5 contacts saved
-          </Text>
+          <View style={styles.infoTopRow}>
+            <Text style={styles.infoTitle}>
+              {contacts.length} of 5 contacts saved
+            </Text>
+            <Ionicons
+              name="people"
+              size={18}
+              color={colors.primarySoftText}
+            />
+          </View>
           <View style={styles.progressBackground}>
             <View
               style={[
@@ -182,14 +191,21 @@ export default function ContactsScreen() {
             />
           </View>
           <Text style={styles.infoText}>
-            Contacts are shared with the security device backend.
+            Contacts sync automatically to your RentSecure Pi for GSM SMS alerts.
           </Text>
         </View>
 
         <View style={styles.formCard}>
-          <Text style={styles.formTitle}>
-            {editingId !== null ? 'Edit Contact' : 'Add a Contact'}
-          </Text>
+          <View style={styles.formHeader}>
+            <Ionicons
+              name={editingId !== null ? 'create-outline' : 'person-add-outline'}
+              size={19}
+              color={colors.primary}
+            />
+            <Text style={styles.formTitle}>
+              {editingId !== null ? 'Edit Contact' : 'Add a Contact'}
+            </Text>
+          </View>
 
           <Text style={styles.label}>Full Name</Text>
           <TextInput
@@ -197,7 +213,7 @@ export default function ContactsScreen() {
             value={name}
             onChangeText={setName}
             placeholder="Enter contact name"
-            placeholderTextColor="#94A39B"
+            placeholderTextColor={colors.placeholder}
             autoCapitalize="words"
             maxLength={80}
           />
@@ -208,7 +224,7 @@ export default function ContactsScreen() {
             value={phone}
             onChangeText={setPhone}
             placeholder="+63 9XX XXX XXXX"
-            placeholderTextColor="#94A39B"
+            placeholderTextColor={colors.placeholder}
             keyboardType="phone-pad"
             maxLength={20}
           />
@@ -220,9 +236,9 @@ export default function ContactsScreen() {
           >
             <Text style={styles.primaryButtonText}>
               {loading
-                ? 'Loading...'
+                ? 'Loading…'
                 : saving
-                  ? 'Saving...'
+                  ? 'Saving…'
                   : editingId !== null
                     ? 'Update Contact'
                     : 'Save Contact'}
@@ -237,19 +253,27 @@ export default function ContactsScreen() {
         </View>
 
         <Text style={styles.sectionTitle}>Saved Contacts</Text>
-        <TextInput
-          style={styles.input}
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search by name or phone number"
-          placeholderTextColor="#94A39B"
-          autoCapitalize="none"
-          accessibilityLabel="Search contacts by name or phone number"
-        />
+        <View style={styles.searchWrap}>
+          <Ionicons name="search-outline" size={17} color={colors.muted} />
+          <TextInput
+            style={styles.searchInput}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search by name or phone number"
+            placeholderTextColor={colors.placeholder}
+            autoCapitalize="none"
+            accessibilityLabel="Search contacts by name or phone number"
+          />
+        </View>
 
         {!loading && contacts.length === 0 && (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>♧</Text>
+            <Ionicons
+              name="people-outline"
+              size={32}
+              color={colors.primary}
+              style={{ marginBottom: 8 }}
+            />
             <Text style={styles.emptyTitle}>No contacts yet</Text>
             <Text style={styles.emptyText}>
               Add your first trusted emergency contact above.
@@ -280,258 +304,284 @@ export default function ContactsScreen() {
             </View>
 
             <View style={styles.actions}>
-              <Pressable onPress={() => startEditing(contact)}>
-                <Text style={styles.editText}>Edit</Text>
+              <Pressable
+                style={styles.iconActionBtn}
+                onPress={() => startEditing(contact)}
+                accessibilityLabel={`Edit ${contact.name}`}
+              >
+                <Ionicons name="create-outline" size={18} color={colors.primary} />
               </Pressable>
 
-              <Pressable onPress={() => deleteContact(contact)}>
-                <Text style={styles.deleteText}>Delete</Text>
+              <Pressable
+                style={styles.iconActionBtn}
+                onPress={() => deleteContact(contact)}
+                accessibilityLabel={`Delete ${contact.name}`}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
               </Pressable>
             </View>
           </View>
         ))}
 
-        <View style={styles.warningCard}>
-          <Text style={styles.warningTitle}>Important</Text>
-          <Text style={styles.warningText}>
-            Contacts are stored centrally and available to the Raspberry Pi
-            backend. GSM alert delivery still needs to be configured before
-            contacts can receive RentSecure alerts.
+        <View style={styles.noteCard}>
+          <View style={styles.noteHeader}>
+            <Ionicons
+              name="chatbox-ellipses-outline"
+              size={17}
+              color={colors.warningText}
+            />
+            <Text style={styles.noteTitle}>GSM SMS Escalation</Text>
+          </View>
+          <Text style={styles.noteText}>
+            Your first contact is notified immediately when an alert triggers.
+            Remaining contacts are escalated automatically if not acknowledged
+            within your timeout in Settings.
           </Text>
         </View>
 
-        <Text style={styles.footer}>
-          RentSecure • Portable renter security
-        </Text>
+        <Text style={styles.footer}>RentSecure • Portable renter security</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F7F6',
-  },
-  content: {
-    padding: 20,
-    paddingTop: 56,
-    paddingBottom: 40,
-  },
-  backButton: {
-    marginBottom: 22,
-    alignSelf: 'flex-start',
-    paddingVertical: 6,
-  },
-  backText: {
-    color: '#287252',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  eyebrow: {
-    color: '#287252',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 2,
-    marginBottom: 8,
-  },
-  title: {
-    color: '#153C32',
-    fontSize: 30,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#78877F',
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 8,
-    marginBottom: 22,
-  },
-  infoCard: {
-    backgroundColor: '#DDEFE6',
-    borderRadius: 16,
-    padding: 17,
-    marginBottom: 20,
-  },
-  infoTitle: {
-    color: '#245B45',
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 12,
-  },
-  progressBackground: {
-    height: 6,
-    borderRadius: 4,
-    backgroundColor: '#C2DFCE',
-    overflow: 'hidden',
-    marginBottom: 10,
-  },
-  progress: {
-    height: 6,
-    borderRadius: 4,
-    backgroundColor: '#287252',
-  },
-  infoText: {
-    color: '#496B5B',
-    fontSize: 12,
-    lineHeight: 19,
-  },
-  formCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#E5EBE7',
-    marginBottom: 26,
-  },
-  formTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#20392F',
-    marginBottom: 18,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#40564B',
-    marginBottom: 7,
-  },
-  input: {
-    backgroundColor: '#F7F9F7',
-    borderWidth: 1,
-    borderColor: '#DDE5DF',
-    borderRadius: 11,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: '#20392F',
-    marginBottom: 16,
-  },
-  primaryButton: {
-    backgroundColor: '#203F35',
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 3,
-  },
-  disabledButton: {
-    opacity: 0.6,
-  },
-  primaryButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  cancelButton: {
-    padding: 12,
-    alignItems: 'center',
-    marginTop: 5,
-  },
-  cancelText: {
-    color: '#64736D',
-    fontWeight: '700',
-  },
-  sectionTitle: {
-    color: '#20392F',
-    fontSize: 19,
-    fontWeight: '800',
-    marginBottom: 12,
-  },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 24,
-    borderRadius: 16,
-    alignItems: 'center',
-  },
-  emptyIcon: {
-    fontSize: 30,
-    color: '#287252',
-    marginBottom: 8,
-  },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#20392F',
-  },
-  emptyText: {
-    color: '#78877F',
-    fontSize: 12,
-    marginTop: 6,
-    textAlign: 'center',
-  },
-  contactCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 15,
-    padding: 14,
-    marginBottom: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E5EBE7',
-  },
-  avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: '#DDEFE6',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 11,
-  },
-  avatarText: {
-    color: '#245B45',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  contactDetails: {
-    flex: 1,
-  },
-  contactName: {
-    color: '#20392F',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  contactPhone: {
-    color: '#64736D',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  actions: {
-    gap: 12,
-    alignItems: 'flex-end',
-    marginLeft: 6,
-  },
-  editText: {
-    color: '#287252',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  deleteText: {
-    color: '#C24141',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  warningCard: {
-    backgroundColor: '#FFF3D8',
-    borderRadius: 14,
-    padding: 15,
-    marginTop: 18,
-  },
-  warningTitle: {
-    color: '#93681D',
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  warningText: {
-    color: '#795F32',
-    fontSize: 12,
-    lineHeight: 19,
-  },
-  footer: {
-    color: '#87948D',
-    fontSize: 11,
-    lineHeight: 17,
-    textAlign: 'center',
-    marginTop: 24,
-  },
-});
+const createStyles = (c: AppColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: c.bg,
+    },
+    content: {
+      padding: 20,
+      paddingTop: 56,
+      paddingBottom: 40,
+    },
+    title: {
+      color: c.brand,
+      fontSize: 30,
+      fontWeight: '800',
+      letterSpacing: -0.4,
+    },
+    subtitle: {
+      color: c.muted,
+      fontSize: 13,
+      lineHeight: 20,
+      marginTop: 6,
+      marginBottom: 20,
+    },
+    infoCard: {
+      backgroundColor: c.primarySoft,
+      borderRadius: 17,
+      padding: 16,
+      marginBottom: 20,
+    },
+    infoTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 10,
+    },
+    infoTitle: {
+      color: c.primarySoftText,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    progressBackground: {
+      height: 6,
+      borderRadius: 4,
+      backgroundColor: c.card,
+      overflow: 'hidden',
+      marginBottom: 10,
+    },
+    progress: {
+      height: 6,
+      borderRadius: 4,
+      backgroundColor: c.primary,
+    },
+    infoText: {
+      color: c.primarySoftText,
+      fontSize: 12,
+      lineHeight: 18,
+      opacity: 0.9,
+    },
+    formCard: {
+      backgroundColor: c.card,
+      borderRadius: 18,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: c.border,
+      marginBottom: 24,
+    },
+    formHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 16,
+    },
+    formTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: c.text,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: c.textSecondary,
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: c.inputBg,
+      borderWidth: 1,
+      borderColor: c.inputBorder,
+      borderRadius: 11,
+      paddingHorizontal: 13,
+      paddingVertical: 12,
+      fontSize: 14,
+      color: c.text,
+      marginBottom: 14,
+    },
+    primaryButton: {
+      backgroundColor: c.primary,
+      padding: 14,
+      borderRadius: 12,
+      alignItems: 'center',
+      marginTop: 4,
+    },
+    disabledButton: {
+      opacity: 0.6,
+    },
+    primaryButtonText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    cancelButton: {
+      padding: 12,
+      alignItems: 'center',
+      marginTop: 4,
+    },
+    cancelText: {
+      color: c.muted,
+      fontWeight: '700',
+    },
+    sectionTitle: {
+      color: c.text,
+      fontSize: 18,
+      fontWeight: '800',
+      marginBottom: 10,
+    },
+    searchWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 12,
+      paddingHorizontal: 13,
+      marginBottom: 14,
+    },
+    searchInput: {
+      flex: 1,
+      paddingVertical: 11,
+      fontSize: 14,
+      color: c.text,
+    },
+    emptyCard: {
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 26,
+      borderRadius: 16,
+      alignItems: 'center',
+    },
+    emptyTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: c.text,
+    },
+    emptyText: {
+      color: c.muted,
+      fontSize: 12,
+      marginTop: 6,
+      textAlign: 'center',
+    },
+    contactCard: {
+      backgroundColor: c.card,
+      borderRadius: 15,
+      padding: 14,
+      marginBottom: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    avatar: {
+      width: 42,
+      height: 42,
+      borderRadius: 14,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: 12,
+    },
+    avatarText: {
+      color: c.primarySoftText,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    contactDetails: {
+      flex: 1,
+    },
+    contactName: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    contactPhone: {
+      color: c.muted,
+      fontSize: 12,
+      marginTop: 3,
+    },
+    actions: {
+      flexDirection: 'row',
+      gap: 6,
+      marginLeft: 8,
+    },
+    iconActionBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: c.cardAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    noteCard: {
+      backgroundColor: c.warningSoft,
+      borderRadius: 15,
+      padding: 15,
+      marginTop: 14,
+    },
+    noteHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      marginBottom: 6,
+    },
+    noteTitle: {
+      color: c.warningText,
+      fontWeight: '800',
+      fontSize: 13,
+    },
+    noteText: {
+      color: c.warningSub,
+      fontSize: 12,
+      lineHeight: 19,
+    },
+    footer: {
+      color: c.muted,
+      fontSize: 11,
+      textAlign: 'center',
+      marginTop: 22,
+    },
+  });

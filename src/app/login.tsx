@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { Redirect } from 'expo-router';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -13,9 +14,13 @@ import {
 
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useAppTheme, type AppColors } from '@/lib/theme-context';
 
 export default function LoginScreen() {
   const { token, signIn } = useAuth();
+  const { colors, isDark, toggleTheme } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -58,12 +63,31 @@ export default function LoginScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <Pressable
+        style={styles.themeCornerBtn}
+        onPress={toggleTheme}
+        accessibilityRole="button"
+        accessibilityLabel={
+          isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'
+        }
+      >
+        <Ionicons
+          name={isDark ? 'sunny-outline' : 'moon-outline'}
+          size={20}
+          color={colors.brand}
+        />
+      </Pressable>
+
       <View style={styles.card}>
+        <View style={styles.emblem}>
+          <Ionicons name="shield-checkmark" size={28} color={colors.primary} />
+        </View>
+
         <Text style={styles.brand}>RentSecure</Text>
         <Text style={styles.subtitle}>
           {mode === 'login'
-            ? 'Sign in to your account'
-            : 'Create your account'}
+            ? 'Sign in to protect your rental space'
+            : 'Create your RentSecure account'}
         </Text>
 
         {mode === 'register' && (
@@ -74,7 +98,7 @@ export default function LoginScreen() {
               value={fullName}
               onChangeText={setFullName}
               placeholder="Juan Dela Cruz"
-              placeholderTextColor="#94A39B"
+              placeholderTextColor={colors.placeholder}
               autoCapitalize="words"
             />
           </>
@@ -86,7 +110,7 @@ export default function LoginScreen() {
           value={phone}
           onChangeText={setPhone}
           placeholder="09XXXXXXXXX"
-          placeholderTextColor="#94A39B"
+          placeholderTextColor={colors.placeholder}
           keyboardType="phone-pad"
           autoCapitalize="none"
         />
@@ -97,11 +121,20 @@ export default function LoginScreen() {
           value={password}
           onChangeText={setPassword}
           placeholder={mode === 'register' ? '8+ characters' : 'Your password'}
-          placeholderTextColor="#94A39B"
+          placeholderTextColor={colors.placeholder}
           secureTextEntry
         />
 
-        {error !== null && <Text style={styles.error}>{error}</Text>}
+        {error !== null && (
+          <View style={styles.errorBox}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={15}
+              color={colors.danger}
+            />
+            <Text style={styles.error}>{error}</Text>
+          </View>
+        )}
 
         <Pressable
           style={[styles.button, busy && styles.disabled]}
@@ -112,7 +145,7 @@ export default function LoginScreen() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={styles.buttonText}>
-              {mode === 'login' ? 'Sign In' : 'Register'}
+              {mode === 'login' ? 'Sign In' : 'Create Account'}
             </Text>
           )}
         </Pressable>
@@ -134,76 +167,113 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F7F6',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: '#E5EBE7',
-  },
-  brand: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#153C32',
-    textAlign: 'center',
-  },
-  subtitle: {
-    color: '#78877F',
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
-    marginBottom: 22,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#40564B',
-    marginBottom: 7,
-    marginTop: 12,
-  },
-  input: {
-    backgroundColor: '#F7F9F7',
-    borderWidth: 1,
-    borderColor: '#DDE5DF',
-    borderRadius: 11,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: '#20392F',
-  },
-  error: {
-    color: '#A33F3F',
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 14,
-  },
-  button: {
-    backgroundColor: '#203F35',
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  switchText: {
-    color: '#287252',
-    fontSize: 13,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginTop: 18,
-  },
-});
+const createStyles = (c: AppColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: c.bg,
+      justifyContent: 'center',
+      padding: 20,
+    },
+    themeCornerBtn: {
+      position: 'absolute',
+      top: 52,
+      right: 20,
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 22,
+      padding: 24,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    emblem: {
+      width: 54,
+      height: 54,
+      borderRadius: 16,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      alignSelf: 'center',
+      marginBottom: 14,
+    },
+    brand: {
+      fontSize: 28,
+      fontWeight: '800',
+      color: c.brand,
+      textAlign: 'center',
+      letterSpacing: -0.3,
+    },
+    subtitle: {
+      color: c.muted,
+      fontSize: 13,
+      textAlign: 'center',
+      marginTop: 5,
+      marginBottom: 20,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: c.textSecondary,
+      marginBottom: 6,
+      marginTop: 12,
+    },
+    input: {
+      backgroundColor: c.inputBg,
+      borderWidth: 1,
+      borderColor: c.inputBorder,
+      borderRadius: 11,
+      paddingHorizontal: 13,
+      paddingVertical: 12,
+      fontSize: 15,
+      color: c.text,
+    },
+    errorBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      backgroundColor: c.dangerSoft,
+      borderWidth: 1,
+      borderColor: c.dangerBorder,
+      borderRadius: 10,
+      padding: 10,
+      marginTop: 14,
+    },
+    error: {
+      flex: 1,
+      color: c.danger,
+      fontSize: 12,
+      lineHeight: 17,
+      fontWeight: '600',
+    },
+    button: {
+      backgroundColor: c.primary,
+      padding: 15,
+      borderRadius: 12,
+      alignItems: 'center',
+      marginTop: 20,
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+    buttonText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    switchText: {
+      color: c.primary,
+      fontSize: 13,
+      fontWeight: '700',
+      textAlign: 'center',
+      marginTop: 18,
+    },
+  });

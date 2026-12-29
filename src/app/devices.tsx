@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, type Href } from 'expo-router';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,11 +16,23 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 
-import { api, facePreviewWsUrl, type Device, type FaceProfile } from '@/lib/api';
+import {
+  api,
+  facePreviewWsUrl,
+  type Device,
+  type FaceProfile,
+} from '@/lib/api';
 import { getAccessToken } from '@/lib/auth';
 import { saveDeviceSecret } from '@/lib/device-secrets';
+import { useAppTheme, type AppColors } from '@/lib/theme-context';
 
-const GUIDANCE = ['Look straight', 'Turn left', 'Turn right', 'Look up', 'Look down'];
+const GUIDANCE = [
+  'Look straight',
+  'Turn left',
+  'Turn right',
+  'Look up',
+  'Look down',
+];
 const TARGET_FACE_COUNT = 50;
 
 const FacePreviewImage = memo(function FacePreviewImage({
@@ -40,32 +53,36 @@ const FacePreviewImage = memo(function FacePreviewImage({
 
 function faceStatusInfo(
   status: string | null,
+  colors: AppColors,
   label?: string | null
 ): { label: string; color: string } {
   switch (status) {
     case 'trained':
       return {
         label: label ? `Face trained (${label})` : 'Face trained',
-        color: '#287252',
+        color: colors.primary,
       };
     case 'training':
-      return { label: 'Training model…', color: '#93681D' };
+      return { label: 'Training model…', color: colors.warningText };
     case 'collected':
-      return { label: 'Ready to name', color: '#93681D' };
+      return { label: 'Ready to name', color: colors.warningText };
     case 'in_progress':
-      return { label: 'Capturing…', color: '#93681D' };
+      return { label: 'Capturing…', color: colors.warningText };
     case 'capturing':
-      return { label: 'Starting capture…', color: '#93681D' };
+      return { label: 'Starting capture…', color: colors.warningText };
     case 'pending':
-      return { label: 'Preview…', color: '#93681D' };
+      return { label: 'Preview…', color: colors.warningText };
     case 'failed':
-      return { label: 'Enrollment failed', color: '#C24141' };
+      return { label: 'Enrollment failed', color: colors.danger };
     default:
-      return { label: 'Face not enrolled', color: '#78877F' };
+      return { label: 'Face not enrolled', color: colors.muted };
   }
 }
 
 export default function DevicesScreen() {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [devices, setDevices] = useState<Device[]>([]);
   const [deviceId, setDeviceId] = useState('');
   const [secret, setSecret] = useState('');
@@ -91,7 +108,6 @@ export default function DevicesScreen() {
 
   useEffect(() => {
     return () => {
-      // Release the Pi camera immediately if user leaves Register Face preview without Cancel
       if (phaseRef.current === 'preview') {
         void api.cancelFaceEnrollment().catch(() => {});
       }
@@ -125,7 +141,7 @@ export default function DevicesScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadDevices();
+      void loadDevices();
     }, [loadDevices])
   );
 
@@ -158,28 +174,24 @@ export default function DevicesScreen() {
   }
 
   function removeDevice(device: Device) {
-    Alert.alert(
-      'Remove Device',
-      `Remove ${device.name || device.device_id}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await api.deleteDevice(device.device_id);
-              await loadDevices();
-            } catch (e) {
-              Alert.alert(
-                'Error',
-                e instanceof Error ? e.message : 'Could not remove the device.'
-              );
-            }
-          },
+    Alert.alert('Remove Device', `Remove ${device.name || device.device_id}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.deleteDevice(device.device_id);
+            await loadDevices();
+          } catch (e) {
+            Alert.alert(
+              'Error',
+              e instanceof Error ? e.message : 'Could not remove the device.'
+            );
+          }
         },
-      ]
-    );
+      },
+    ]);
   }
 
   async function startScan() {
@@ -249,7 +261,10 @@ export default function DevicesScreen() {
   async function confirmFaceName() {
     const clean = faceName.trim();
     if (!clean) {
-      Alert.alert('Name required', 'Enter a name for this face before training.');
+      Alert.alert(
+        'Name required',
+        'Enter a name for this face before training.'
+      );
       return;
     }
     setSubmittingName(true);
@@ -418,37 +433,59 @@ export default function DevicesScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.title}>Devices</Text>
+        <Text style={styles.title}>Devices &amp; Faces</Text>
         <Text style={styles.subtitle}>
-          Bind your Raspberry Pi security device to this account.
+          Enroll authorized faces and manage your paired Raspberry Pi.
         </Text>
 
         <Pressable
           style={[styles.dashboardButton, { marginTop: 0, marginBottom: 18 }]}
           onPress={() => router.push('/device-ble' as Href)}
         >
+          <Ionicons name="bluetooth" size={17} color="#FFFFFF" />
           <Text style={styles.dashboardButtonText}>
-            Bluetooth Setup &amp; Offline Control (BLE)
+            Bluetooth Setup &amp; Wi-Fi Control
           </Text>
         </Pressable>
 
+        {/* Face Enrollment Card */}
         <View style={styles.faceNoteCard}>
-          <Text style={styles.faceNoteTitle}>Register a face</Text>
+          <View style={styles.faceCardHeader}>
+            <Ionicons
+              name="person-add-outline"
+              size={18}
+              color={colors.warningText}
+            />
+            <Text style={styles.faceNoteTitle}>Register a Face</Text>
+          </View>
           <Text style={styles.faceNoteText}>
             {phase === 'idle'
-              ? 'Tap "Register face" for a live preview, capture 50 frames, then name the person.'
+              ? 'Keep your device in Home Mode, tap "Register face" for live preview, capture 50 frames, then name the person.'
               : phase === 'preview'
-                ? 'Position the face in the preview, then tap "Start collecting".'
+                ? 'Position your face clearly in the frame, then tap "Start collecting".'
                 : phase === 'collecting'
                   ? 'Slowly look straight, left, right, up, and down while frames are captured.'
                   : phase === 'naming'
                     ? `Collected ${capturedCount} face frames. Enter the person's name to train the model.`
-                    : `Training model for ${faceName || 'person'}…`}
+                    : `Training neural face model for ${faceName || 'person'}…`}
           </Text>
-          {preview != null && (phase === 'preview' || phase === 'collecting') && (
-            <FacePreviewImage frame={preview} style={styles.preview} />
+
+          {phase === 'preview' && preview == null && (
+            <View style={styles.previewWaiting}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.previewWaitingText}>
+                Waiting for live camera stream (requires Home Mode)…
+              </Text>
+            </View>
           )}
+
+          {preview != null &&
+            (phase === 'preview' || phase === 'collecting') && (
+              <FacePreviewImage frame={preview} style={styles.preview} />
+            )}
+
           {phase === 'collecting' && (
             <View style={styles.progressWrap}>
               <View style={styles.progressHeader}>
@@ -472,6 +509,7 @@ export default function DevicesScreen() {
               </View>
             </View>
           )}
+
           {phase === 'naming' && (
             <View style={styles.nameBox}>
               <Text style={styles.label}>Person&apos;s name</Text>
@@ -479,42 +517,52 @@ export default function DevicesScreen() {
                 style={styles.input}
                 value={faceName}
                 onChangeText={setFaceName}
-                placeholder="e.g. Edimar (Owner)"
-                placeholderTextColor="#94A39B"
+                placeholder="e.g. Edimar"
+                placeholderTextColor={colors.placeholder}
                 autoCapitalize="words"
                 maxLength={60}
               />
               <Pressable
-                style={[styles.dashboardButton, submittingName && styles.disabled]}
+                style={[
+                  styles.dashboardButton,
+                  submittingName && styles.disabled,
+                ]}
                 onPress={confirmFaceName}
                 disabled={submittingName}
               >
                 {submittingName ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.dashboardButtonText}>Save &amp; Train Model</Text>
+                  <Text style={styles.dashboardButtonText}>
+                    Save &amp; Train Model
+                  </Text>
                 )}
               </Pressable>
             </View>
           )}
+
           {phase === 'training' && (
             <View style={styles.trainingRow}>
-              <ActivityIndicator color="#287252" />
+              <ActivityIndicator color={colors.primary} />
               <Text style={styles.trainingText}>
                 Training on Pi ({capturedCount} faces)…
               </Text>
             </View>
           )}
+
           {phase === 'idle' && (
             <Pressable style={styles.dashboardButton} onPress={startPreview}>
-              <Text style={styles.dashboardButtonText}>Register face</Text>
+              <Ionicons name="camera-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.dashboardButtonText}>Register Face</Text>
             </Pressable>
           )}
+
           {phase === 'preview' && (
             <Pressable style={styles.dashboardButton} onPress={startCollection}>
-              <Text style={styles.dashboardButtonText}>Start collecting</Text>
+              <Text style={styles.dashboardButtonText}>Start Collecting</Text>
             </Pressable>
           )}
+
           {phase !== 'idle' && phase !== 'training' && (
             <Pressable style={styles.cancelButton} onPress={cancelEnrollment}>
               <Text style={styles.cancelText}>Cancel</Text>
@@ -522,19 +570,20 @@ export default function DevicesScreen() {
           )}
         </View>
 
-        <Text style={styles.sectionTitle}>Registered faces</Text>
+        <Text style={styles.sectionTitle}>Registered Faces</Text>
 
         {loading ? (
-          <ActivityIndicator color="#287252" style={{ marginBottom: 20 }} />
+          <ActivityIndicator color={colors.primary} style={{ marginBottom: 20 }} />
         ) : registeredFaces.length === 0 ? (
-          <View style={[styles.emptyCard, { marginBottom: 24 }]}>
+          <View style={[styles.emptyCard, { marginBottom: 22 }]}>
             <Text style={styles.emptyTitle}>No faces registered yet</Text>
             <Text style={styles.emptyText}>
-              Use &ldquo;Register face&rdquo; above to enroll an authorized person.
+              Use &ldquo;Register Face&rdquo; above to enroll an authorized
+              person.
             </Text>
           </View>
         ) : (
-          <View style={{ marginBottom: 24 }}>
+          <View style={{ marginBottom: 22 }}>
             {registeredFaces.map((face) => (
               <View key={face.name} style={styles.deviceCard}>
                 <View style={styles.faceAvatar}>
@@ -545,7 +594,8 @@ export default function DevicesScreen() {
                 <View style={styles.deviceInfo}>
                   <Text style={styles.deviceName}>{face.name}</Text>
                   <Text style={styles.deviceId}>
-                    {face.image_count} face image{face.image_count === 1 ? '' : 's'}
+                    {face.image_count} face image
+                    {face.image_count === 1 ? '' : 's'}
                   </Text>
                 </View>
                 <Pressable onPress={() => removeRegisteredFace(face)}>
@@ -559,22 +609,22 @@ export default function DevicesScreen() {
         <View style={styles.infoCard}>
           <Text style={styles.infoTitle}>How to pair your device</Text>
           <Text style={styles.infoText}>
-            During Wi-Fi setup, the Pi shows a pairing QR code. Tap &ldquo;Scan QR&rdquo;
-            below and point your camera at it. You can also enter the device ID
-            and secret manually (run python3 device_identity.py on the Pi).
+            Use Bluetooth Setup above for 1-tap pairing, or scan a device QR
+            code / enter its ID and secret below.
           </Text>
         </View>
 
         <View style={styles.formCard}>
-          <Text style={styles.formTitle}>Register a device</Text>
+          <Text style={styles.formTitle}>Pair via QR or Manual Entry</Text>
 
           <Pressable
             style={[styles.scanButton, scanning && styles.disabled]}
             onPress={startScan}
             disabled={scanning}
           >
+            <Ionicons name="qr-code-outline" size={17} color="#FFFFFF" />
             <Text style={styles.scanButtonText}>
-              {scanning ? 'Point camera at the QR…' : 'Scan QR Code'}
+              {scanning ? 'Point camera at QR…' : 'Scan QR Code'}
             </Text>
           </Pressable>
 
@@ -600,7 +650,7 @@ export default function DevicesScreen() {
             value={deviceId}
             onChangeText={setDeviceId}
             placeholder="e.g. 3f8a1c…"
-            placeholderTextColor="#94A39B"
+            placeholderTextColor={colors.placeholder}
             autoCapitalize="none"
             autoCorrect={false}
           />
@@ -611,7 +661,7 @@ export default function DevicesScreen() {
             value={secret}
             onChangeText={setSecret}
             placeholder="device secret"
-            placeholderTextColor="#94A39B"
+            placeholderTextColor={colors.placeholder}
             autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry
@@ -623,7 +673,7 @@ export default function DevicesScreen() {
             value={name}
             onChangeText={setName}
             placeholder="Front door"
-            placeholderTextColor="#94A39B"
+            placeholderTextColor={colors.placeholder}
             autoCapitalize="words"
           />
 
@@ -640,20 +690,24 @@ export default function DevicesScreen() {
           </Pressable>
         </View>
 
-        <Text style={styles.sectionTitle}>Registered devices</Text>
+        <Text style={styles.sectionTitle}>Registered Devices</Text>
 
         {loading ? (
-          <ActivityIndicator color="#287252" style={{ marginTop: 20 }} />
+          <ActivityIndicator color={colors.primary} style={{ marginTop: 20 }} />
         ) : devices.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>No devices yet</Text>
             <Text style={styles.emptyText}>
-              Register your Pi above to get started.
+              Pair your Raspberry Pi via Bluetooth or QR above.
             </Text>
           </View>
         ) : (
           devices.map((device) => {
-            const info = faceStatusInfo(device.face_status, device.face_label);
+            const info = faceStatusInfo(
+              device.face_status,
+              colors,
+              device.face_label
+            );
             return (
               <View key={device.device_id} style={styles.deviceCard}>
                 <View style={styles.deviceInfo}>
@@ -664,7 +718,7 @@ export default function DevicesScreen() {
                   <View
                     style={[
                       styles.faceBadge,
-                      { backgroundColor: info.color + '18' },
+                      { backgroundColor: info.color + '20' },
                     ]}
                   >
                     <Text style={[styles.faceBadgeText, { color: info.color }]}>
@@ -689,278 +743,307 @@ export default function DevicesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F7F6',
-  },
-  content: {
-    padding: 20,
-    paddingTop: 56,
-    paddingBottom: 40,
-  },
-  title: {
-    color: '#153C32',
-    fontSize: 30,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#78877F',
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 8,
-    marginBottom: 22,
-  },
-  infoCard: {
-    backgroundColor: '#203F35',
-    borderRadius: 16,
-    padding: 17,
-    marginBottom: 20,
-  },
-  infoTitle: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-    marginBottom: 8,
-  },
-  infoText: {
-    color: '#D2E1D9',
-    fontSize: 12,
-    lineHeight: 19,
-  },
-  faceNoteCard: {
-    backgroundColor: '#FFF3D8',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 20,
-  },
-  faceNoteTitle: {
-    color: '#93681D',
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  faceNoteText: {
-    color: '#795F32',
-    fontSize: 12,
-    lineHeight: 19,
-  },
-  dashboardButton: {
-    backgroundColor: '#287252',
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  dashboardButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  preview: {
-    width: '100%',
-    height: 240,
-    borderRadius: 12,
-    marginTop: 12,
-    backgroundColor: '#0F1420',
-  },
-  guidance: {
-    color: '#93681D',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  progressWrap: {
-    marginTop: 12,
-  },
-  progressHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  countBadge: {
-    color: '#20392F',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  progressTrack: {
-    height: 8,
-    borderRadius: 6,
-    backgroundColor: '#EBD9B0',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 8,
-    borderRadius: 6,
-    backgroundColor: '#287252',
-  },
-  nameBox: {
-    marginTop: 12,
-  },
-  trainingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 12,
-  },
-  trainingText: {
-    color: '#20392F',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  faceAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    backgroundColor: '#DDEFE6',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  faceAvatarText: {
-    color: '#245B45',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  formCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#E5EBE7',
-    marginBottom: 26,
-  },
-  formTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#20392F',
-    marginBottom: 18,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#40564B',
-    marginBottom: 7,
-  },
-  input: {
-    backgroundColor: '#F7F9F7',
-    borderWidth: 1,
-    borderColor: '#DDE5DF',
-    borderRadius: 11,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: '#20392F',
-    marginBottom: 16,
-  },
-  button: {
-    backgroundColor: '#203F35',
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 3,
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  sectionTitle: {
-    color: '#20392F',
-    fontSize: 17,
-    fontWeight: '800',
-    marginBottom: 12,
-  },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 24,
-    borderRadius: 16,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E5EBE7',
-  },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#20392F',
-  },
-  emptyText: {
-    color: '#78877F',
-    fontSize: 12,
-    marginTop: 6,
-    textAlign: 'center',
-  },
-  deviceCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 15,
-    padding: 14,
-    marginBottom: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E5EBE7',
-  },
-  deviceInfo: {
-    flex: 1,
-  },
-  deviceName: {
-    color: '#20392F',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  deviceId: {
-    color: '#78877F',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  faceBadge: {
-    alignSelf: 'flex-start',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginTop: 8,
-  },
-  faceBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  removeText: {
-    color: '#C24141',
-    fontSize: 12,
-    fontWeight: '700',
-    marginLeft: 8,
-  },
-  scanButton: {
-    backgroundColor: '#287252',
-    padding: 13,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  scanButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  cameraWrap: {
-    marginBottom: 16,
-  },
-  camera: {
-    width: '100%',
-    height: 260,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: '#0F1420',
-  },
-  cancelButton: {
-    padding: 12,
-    alignItems: 'center',
-  },
-  cancelText: {
-    color: '#64736D',
-    fontWeight: '700',
-  },
-});
+const createStyles = (c: AppColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: c.bg,
+    },
+    content: {
+      padding: 20,
+      paddingTop: 20,
+      paddingBottom: 40,
+    },
+    title: {
+      color: c.brand,
+      fontSize: 28,
+      fontWeight: '800',
+      letterSpacing: -0.3,
+    },
+    subtitle: {
+      color: c.muted,
+      fontSize: 13,
+      lineHeight: 20,
+      marginTop: 6,
+      marginBottom: 18,
+    },
+    infoCard: {
+      backgroundColor: c.heroBg,
+      borderWidth: 1,
+      borderColor: c.heroBorder,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 18,
+    },
+    infoTitle: {
+      color: c.heroText,
+      fontSize: 15,
+      fontWeight: '800',
+      marginBottom: 6,
+    },
+    infoText: {
+      color: c.heroSub,
+      fontSize: 12,
+      lineHeight: 19,
+    },
+    faceNoteCard: {
+      backgroundColor: c.warningSoft,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 20,
+    },
+    faceCardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      marginBottom: 6,
+    },
+    faceNoteTitle: {
+      color: c.warningText,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    faceNoteText: {
+      color: c.warningSub,
+      fontSize: 12,
+      lineHeight: 19,
+    },
+    previewWaiting: {
+      marginTop: 12,
+      padding: 16,
+      borderRadius: 12,
+      backgroundColor: c.card,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    previewWaitingText: {
+      flex: 1,
+      color: c.muted,
+      fontSize: 12,
+    },
+    dashboardButton: {
+      backgroundColor: c.primary,
+      borderRadius: 11,
+      paddingVertical: 12,
+      flexDirection: 'row',
+      gap: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 12,
+    },
+    dashboardButtonText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    preview: {
+      width: '100%',
+      height: 240,
+      borderRadius: 12,
+      marginTop: 12,
+      backgroundColor: '#0F1420',
+    },
+    guidance: {
+      color: c.warningText,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    progressWrap: {
+      marginTop: 12,
+    },
+    progressHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    countBadge: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    progressTrack: {
+      height: 8,
+      borderRadius: 6,
+      backgroundColor: c.card,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: 8,
+      borderRadius: 6,
+      backgroundColor: c.primary,
+    },
+    nameBox: {
+      marginTop: 12,
+    },
+    trainingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginTop: 12,
+    },
+    trainingText: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    faceAvatar: {
+      width: 40,
+      height: 40,
+      borderRadius: 13,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: 12,
+    },
+    faceAvatarText: {
+      color: c.primarySoftText,
+      fontSize: 16,
+      fontWeight: '800',
+    },
+    formCard: {
+      backgroundColor: c.card,
+      borderRadius: 18,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: c.border,
+      marginBottom: 24,
+    },
+    formTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: c.text,
+      marginBottom: 16,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: c.textSecondary,
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: c.inputBg,
+      borderWidth: 1,
+      borderColor: c.inputBorder,
+      borderRadius: 11,
+      paddingHorizontal: 13,
+      paddingVertical: 12,
+      fontSize: 14,
+      color: c.text,
+      marginBottom: 14,
+    },
+    button: {
+      backgroundColor: c.primaryDark,
+      padding: 14,
+      borderRadius: 12,
+      alignItems: 'center',
+      marginTop: 3,
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+    buttonText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    sectionTitle: {
+      color: c.text,
+      fontSize: 17,
+      fontWeight: '800',
+      marginBottom: 12,
+    },
+    emptyCard: {
+      backgroundColor: c.card,
+      padding: 24,
+      borderRadius: 16,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    emptyTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: c.text,
+    },
+    emptyText: {
+      color: c.muted,
+      fontSize: 12,
+      marginTop: 6,
+      textAlign: 'center',
+    },
+    deviceCard: {
+      backgroundColor: c.card,
+      borderRadius: 15,
+      padding: 14,
+      marginBottom: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    deviceInfo: {
+      flex: 1,
+    },
+    deviceName: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    deviceId: {
+      color: c.muted,
+      fontSize: 12,
+      marginTop: 4,
+    },
+    faceBadge: {
+      alignSelf: 'flex-start',
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      marginTop: 8,
+    },
+    faceBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    removeText: {
+      color: c.danger,
+      fontSize: 12,
+      fontWeight: '700',
+      marginLeft: 8,
+    },
+    scanButton: {
+      backgroundColor: c.primary,
+      padding: 13,
+      borderRadius: 12,
+      flexDirection: 'row',
+      gap: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 16,
+    },
+    scanButtonText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    cameraWrap: {
+      marginBottom: 16,
+    },
+    camera: {
+      width: '100%',
+      height: 260,
+      borderRadius: 12,
+      overflow: 'hidden',
+      backgroundColor: '#0F1420',
+    },
+    cancelButton: {
+      padding: 12,
+      alignItems: 'center',
+    },
+    cancelText: {
+      color: c.muted,
+      fontWeight: '700',
+    },
+  });

@@ -1,14 +1,12 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
 import { useAuth } from '@/lib/auth-context';
 import { useSecurityAlertNotifications } from '@/lib/notifications';
-
-const GREEN = '#287252';
-const MUTED = '#87948D';
+import { useAppTheme } from '@/lib/theme-context';
 
 export default function TabsLayout() {
   const { token } = useAuth();
+  const { colors } = useAppTheme();
   useSecurityAlertNotifications(token);
   if (!token) return <Redirect href="/login" />;
 
@@ -16,20 +14,20 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: GREEN,
-        tabBarInactiveTintColor: MUTED,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.tabInactive,
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: '600',
+          fontWeight: '700',
           marginBottom: 5,
         },
         tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopColor: '#E5EBE7',
+          backgroundColor: colors.tabBg,
+          borderTopColor: colors.tabBorder,
           borderTopWidth: 1,
-          height: 66,
+          height: 68,
           paddingTop: 7,
-          paddingBottom: 5,
+          paddingBottom: 6,
           elevation: 8,
         },
         tabBarItemStyle: {
