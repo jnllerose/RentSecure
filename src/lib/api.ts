@@ -1,4 +1,4 @@
-import { getAccessToken, getRefreshToken, setTokens } from './auth';
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './auth';
 
 export type EventType = 'Intrusion' | 'Voice SOS' | 'Device Status';
 export type SecurityMode = 'Home' | 'Away' | null;
@@ -80,21 +80,24 @@ function handleFetchError(error: unknown): never {
   throw error;
 }
 
-async function refreshAccessToken(): Promise<boolean> {
+export async function refreshSession(): Promise<'ok' | 'invalid' | 'offline'> {
   const refresh = getRefreshToken();
-  if (!refresh) return false;
+  if (!refresh) return 'invalid';
   try {
     const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refresh }),
     });
-    if (!res.ok) return false;
+    if (res.status === 401 || res.status === 403) {
+      return 'invalid';
+    }
+    if (!res.ok) return 'offline';
     const data = (await res.json()) as TokenPair;
     setTokens(data.access_token, data.refresh_token);
-    return true;
+    return 'ok';
   } catch {
-    return false;
+    return 'offline';
   }
 }
 
@@ -116,13 +119,15 @@ async function request<T>(
 
     // If the access token expired, refresh it once and retry.
     if (response.status === 401 && getRefreshToken()) {
-      const refreshed = await refreshAccessToken();
-      if (refreshed) {
+      const status = await refreshSession();
+      if (status === 'ok') {
         try {
           response = await fetchOnce(path, { ...options, signal: controller.signal });
         } catch (error) {
           handleFetchError(error);
         }
+      } else if (status === 'invalid') {
+        clearTokens();
       }
     }
 
@@ -176,6 +181,11 @@ export const api = {
     request<TokenPair>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ full_name: fullName, phone, password }),
+    }),
+  logout: (refreshToken: string) =>
+    request<void>('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refresh_token: refreshToken }),
     }),
   getDevices: () => request<Device[]>('/api/devices'),
   registerDevice: (deviceId: string, secret: string, name: string) =>

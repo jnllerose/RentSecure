@@ -28,7 +28,10 @@ import queue
 import threading
 import time
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 from config import BUZZER, MIC, VOICE
 
@@ -213,10 +216,34 @@ class WhisperTrigger:
     def resume(self):
         self._paused.clear()
 
+    @staticmethod
+    def _is_repetition_hallucination(cleaned: str) -> bool:
+        """Detect Whisper decoder loops like 'help me help me help me'."""
+        words = cleaned.split()
+        if len(words) < 4:
+            return False
+        # 3+ identical consecutive single words (e.g. "help help help")
+        run = 1
+        for i in range(1, len(words)):
+            if words[i] == words[i - 1]:
+                run += 1
+                if run >= 3:
+                    return True
+            else:
+                run = 1
+        # Repeating bigram loop (e.g. "help me help me help me")
+        if len(words) >= 6:
+            bigrams = [f"{words[i]} {words[i + 1]}" for i in range(len(words) - 1)]
+            for bg in set(bigrams):
+                if bigrams.count(bg) >= 3:
+                    return True
+        return False
+
     def transcribe(self, audio_16k_float32):
         """Transcribe 16 kHz mono float32 audio in [-1, 1]. Returns (hit_phrase, text)."""
         if self.backend == "faster-whisper":
-            prompt = ", ".join(self.phrases)
+            # Do NOT pass trigger keywords in initial_prompt: tiny.en hallucinates
+            # repetition loops of prompt words on background room noise.
             segments, _ = self.model.transcribe(
                 audio_16k_float32,
                 language="en",
@@ -226,15 +253,27 @@ class WhisperTrigger:
                 without_timestamps=True,
                 condition_on_previous_text=False,
                 no_speech_threshold=0.6,
-                initial_prompt=prompt,
+                compression_ratio_threshold=2.2,
+                log_prob_threshold=-0.8,
             )
-            text = " ".join(s.text for s in segments).strip().lower()
+            kept = []
+            for s in segments:
+                if getattr(s, "no_speech_prob", 0.0) > 0.6:
+                    continue
+                if getattr(s, "compression_ratio", 0.0) > 2.2:
+                    continue
+                if getattr(s, "avg_logprob", 0.0) < -1.0:
+                    continue
+                kept.append(s.text)
+            text = " ".join(kept).strip().lower()
         else:
             segments = self.model.transcribe(audio_16k_float32, language="en")
             text = " ".join(s.text for s in segments).strip().lower()
 
         cleaned = " " + "".join(c if c.isalnum() or c.isspace() else " " for c in text) + " "
         cleaned = " ".join(cleaned.split())
+        if self._is_repetition_hallucination(cleaned):
+            return None, f"<hallucination-filtered: {cleaned[:40]}>"
         padded = " %s " % cleaned
         hit = next((p for p in self.phrases if (" %s " % p) in padded), None)
         return hit, text

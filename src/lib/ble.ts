@@ -132,7 +132,7 @@ export function scanRentSecureDevices(
   };
 }
 
-function encodeBleChunks(jsonStr: string, maxPayload = 160): string[] {
+function encodeBleChunks(jsonStr: string, maxPayload = 120): string[] {
   const bytes = utf8ToBytes(jsonStr);
   const total = Math.max(1, Math.ceil(bytes.length / maxPayload));
   const out: string[] = [];
@@ -252,6 +252,9 @@ export class RentSecureBleSession {
         }
       );
     }
+
+    // Allow Android BLE stack time to complete CCCD notification subscription
+    await new Promise((r) => setTimeout(r, 250));
 
     return session;
   }

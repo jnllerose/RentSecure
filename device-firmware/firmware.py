@@ -147,6 +147,7 @@ class Firmware:
         self.verify_frame_interval = max(0.005, float(verify_frame_interval))
 
         self.state = State.HOME
+        self._pre_alarm_state = State.HOME
         self.buzzer_enabled = True
         self._stop = threading.Event()
         self._state_lock = threading.RLock()
@@ -780,6 +781,7 @@ class Firmware:
         triggered = False
         with self._state_lock:
             if self.state != State.ALARM:
+                self._pre_alarm_state = self.state
                 self.state = State.ALARM
                 triggered = True
         if triggered:
@@ -799,10 +801,18 @@ class Firmware:
             time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
         self._silence_alarm()
         if self.state == State.ALARM:
-            self._to_away()
-            if self._door_open():
-                self._log("door still OPEN after alarm -> resuming DOOR_WATCH")
-                self._on_door_open()
+            if self._pre_alarm_state == State.HOME:
+                with self._state_lock:
+                    if self.state == State.ALARM:
+                        self.state = State.HOME
+                self._set_led("green", False)
+                self._set_led("yellow", True)
+                self._log("alarm ended -> returning to HOME (was disarmed)")
+            else:
+                self._to_away()
+                if self._door_open():
+                    self._log("door still OPEN after alarm -> resuming DOOR_WATCH")
+                    self._on_door_open()
 
     def _silence_alarm(self) -> None:
         if self.buzzer:

@@ -433,3 +433,31 @@ def test_cloud_sync_flushes_pending_local_mode_before_applying_heartbeat(tmp_pat
     assert cs._flush_pending_mode() is True
     assert cs._pending_mode is None
     assert pushed == ["Home"]
+
+
+def test_voice_sos_in_home_mode_returns_to_home_not_away():
+    from firmware import Firmware, State
+
+    fw = Firmware(alarm_duration=0.05, init_hardware=False)
+    fw.reed = _FakeReed(is_open=True)
+    fw.state = State.HOME
+    try:
+        fw._trigger_alarm(source="voice_sos", details="Heard wake phrase: help me")
+        assert fw.state == State.ALARM
+        assert _wait_until(lambda: fw.state == State.HOME, timeout=1.5)
+    finally:
+        fw.stop()
+
+
+def test_whisper_repetition_hallucination_detector():
+    from voice_trigger import WhisperTrigger
+
+    assert WhisperTrigger._is_repetition_hallucination(
+        "let me know please help me help me help me help me"
+    )
+    assert WhisperTrigger._is_repetition_hallucination(
+        "whatever help help help help"
+    )
+    assert not WhisperTrigger._is_repetition_hallucination("please help me")
+    assert not WhisperTrigger._is_repetition_hallucination("call police right now")
+

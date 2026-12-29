@@ -170,14 +170,21 @@ export default function DeviceBleScreen() {
       saveDeviceSecret(info.device_id, info.secret);
       setSecretTick((t) => t + 1);
       await session.sendCommand('claim', { secret: info.secret }, info.device_id, info.secret);
+      let cloudLinked = false;
       try {
         await api.registerDevice(info.device_id, info.secret, 'RentSecure Pi');
+        cloudLinked = true;
       } catch {
         // Offline claim succeeded on Pi; backend registration can run once online.
       }
       const next = await session.readStatus();
       setStatus(next);
-      Alert.alert('Paired', 'Device paired via Bluetooth.');
+      Alert.alert(
+        'Paired',
+        cloudLinked
+          ? 'Device paired via Bluetooth and linked to your cloud account.'
+          : 'Device paired via Bluetooth (offline). Cloud link will complete once online.'
+      );
     });
   }
 

@@ -1,12 +1,20 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react';
 
-import { clearTokens, getAccessToken, setTokens } from './auth';
+import { api, refreshSession } from './api';
+import {
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  setTokens,
+  subscribeAuthChange,
+} from './auth';
 import { clearPushTokenWithBackend } from './notifications';
 
 type AuthContextValue = {
@@ -18,19 +26,39 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(getAccessToken());
+  const [token, setToken] = useState<string | null>(() => getAccessToken());
+
+  useEffect(() => {
+    const unsub = subscribeAuthChange((next) => {
+      setToken(next);
+    });
+
+    // Silently refresh a persisted session on launch so expired access tokens
+    // rotate seamlessly, while keeping offline BLE access intact if there's no internet.
+    if (getRefreshToken()) {
+      void refreshSession().then((status) => {
+        if (status === 'invalid') {
+          clearTokens();
+        }
+      });
+    }
+
+    return unsub;
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       token,
       signIn: (access: string, refresh: string) => {
         setTokens(access, refresh);
-        setToken(access);
       },
       signOut: () => {
-        void clearPushTokenWithBackend().finally(() => {
+        const refresh = getRefreshToken();
+        void Promise.allSettled([
+          clearPushTokenWithBackend(),
+          refresh ? api.logout(refresh) : Promise.resolve(),
+        ]).finally(() => {
           clearTokens();
-          setToken(null);
         });
       },
     }),

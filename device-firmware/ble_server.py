@@ -120,10 +120,6 @@ if _HAS_DBUS:
         def Notifying(self) -> "b":
             return self.notifying
 
-        @signal()
-        def PropertiesChanged(self, interface: "s", changed: "a{sv}", invalidated: "as"):
-            return [interface, changed, invalidated]
-
         @method()
         def ReadValue(self, options: "a{sv}") -> "ay":
             return self.value
@@ -135,17 +131,17 @@ if _HAS_DBUS:
         @method()
         def StartNotify(self):
             self.notifying = True
+            print("[ble] StartNotify", self.uuid)
 
         @method()
         def StopNotify(self):
             self.notifying = False
+            print("[ble] StopNotify", self.uuid)
 
         def notify_bytes(self, data: bytes):
             self.value = data
             if self.notifying:
-                self.PropertiesChanged(
-                    GATT_CHRC_IFACE, {"Value": Variant("ay", data)}, []
-                )
+                self.emit_properties_changed({"Value": data})
 
     class _StatusCharacteristic(_Characteristic):
         def __init__(self, path: str, service_path: str, handler: BleCommandHandler):
@@ -194,13 +190,17 @@ if _HAS_DBUS:
 
             def _exec():
                 resp = self.handler.handle_packet(raw)
+                print(
+                    "[ble] cmd=%s ok=%s notifying=%s"
+                    % (resp.get("cmd"), resp.get("ok"), self.response_char.notifying)
+                )
                 payload = json.dumps(resp).encode("utf-8")
-                chunks = encode_chunks(payload, max_payload=180)
+                chunks = encode_chunks(payload, max_payload=120)
 
                 async def _send():
                     for chunk in chunks:
                         self.response_char.notify_bytes(chunk)
-                        await asyncio.sleep(0.02)
+                        await asyncio.sleep(0.05)
                     st = json.dumps(self.handler.get_status()).encode("utf-8")
                     self.status_char.notify_bytes(st)
 

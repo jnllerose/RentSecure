@@ -113,7 +113,7 @@ VOICE = {
     "phrases": ["help me", "emergency", "call police", "intruder", "please help", "help"],
     "whisper_model": "tiny.en",  # fallback English Whisper model for Pi 4B 2GB
     "whisper_chunk_sec": 3.0,    # seconds per audio chunk
-    "whisper_rms_gate": 1500,    # require a clear, loud distress call (reduces false SOS)
+    "whisper_rms_gate": 2400,    # require a clear, loud distress call above room noise
     "sample_rate": 16000,
     "cooldown_sec": 15.0,        # prevent rapid duplicate triggers
     "buzzer_alert_sec": 1.5,     # seconds to sound buzzer on standalone wake-word test
