@@ -163,10 +163,11 @@ class Firmware:
         self.face = None
         self.voice = None
 
-        self._on_alarm = None        # callback hook: on_alarm(state_dict)
-        self._on_event = None        # callback hook: on_event(event_type, details)
-        self._on_door_change = None  # callback hook: on_door_change(is_open: bool)
-        self._on_mode_change = None  # callback hook: on_mode_change(mode: "Home" | "Away")
+        self._on_alarm = None           # callback hook: on_alarm(state_dict)
+        self._on_event = None           # callback hook: on_event(event_type, details)
+        self._on_door_change = None     # callback hook: on_door_change(is_open: bool)
+        self._on_mode_change = None     # callback hook: on_mode_change(mode: "Home" | "Away")
+        self._before_camera_open = None  # callback hook: stop any preview before opening Picamera2
 
         if init_hardware:
             self._init_gpio()
@@ -239,6 +240,8 @@ class Firmware:
                     VOICE["phrases"],
                     sample_rate=VOICE["sample_rate"],
                     cooldown=VOICE["cooldown_sec"],
+                    min_conf=VOICE.get("vosk_min_conf", 0.78),
+                    rms_gate=VOICE.get("vosk_rms_gate", 1400),
                 )
             else:
                 from voice_trigger import WhisperTrigger
@@ -542,14 +545,33 @@ class Firmware:
             self.voice.pause()
 
         picam2 = None
-        if self.person is not None:
-            try:
-                picam2 = self._open_camera()
-            except Exception as e:
-                print("[firmware] camera start failed:", e)
-                picam2 = None
-
         try:
+            if self._before_camera_open is not None:
+                try:
+                    self._before_camera_open()
+                except Exception as e:
+                    print("[firmware] before_camera_open hook error:", e)
+
+            cam_failed = False
+            if self.person is not None:
+                for attempt in range(2):
+                    try:
+                        picam2 = self._open_camera()
+                        cam_failed = False
+                        break
+                    except Exception as e:
+                        cam_failed = True
+                        print("[firmware] camera start failed (attempt %d/2): %s" % (attempt + 1, e))
+                        picam2 = None
+                        if attempt == 0:
+                            time.sleep(0.6)
+                if cam_failed and picam2 is None:
+                    return (
+                        "no_person",
+                        None,
+                        None,
+                        f"camera busy/unavailable during verification (thermal_hits={thermal_hits})",
+                    )
             cam_window = max(3.5, self.verify_window)
             deadline = time.monotonic() + cam_window
             frames_checked = 0

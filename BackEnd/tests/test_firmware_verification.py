@@ -461,3 +461,62 @@ def test_whisper_repetition_hallucination_detector():
     assert not WhisperTrigger._is_repetition_hallucination("please help me")
     assert not WhisperTrigger._is_repetition_hallucination("call police right now")
 
+
+def test_vosk_match_result_requires_confidence_and_exact_phrase():
+    from voice_trigger import VoskTrigger
+
+    phrases = ["help me", "please help", "call police", "emergency help", "intruder alert"]
+
+    # Low-confidence muffled movie speech is rejected
+    muffled = {
+        "result": [
+            {"word": "help", "conf": 0.90},
+            {"word": "me", "conf": 0.52},
+        ],
+        "text": "help me",
+    }
+    hit, _ = VoskTrigger.match_result(muffled, phrases, min_conf=0.78)
+    assert hit is None
+
+    # Clear high-confidence distress phrase matches
+    clear = {
+        "result": [
+            {"word": "someone", "conf": 0.85},
+            {"word": "please", "conf": 0.91},
+            {"word": "help", "conf": 0.95},
+        ],
+        "text": "someone please help",
+    }
+    hit2, conf2 = VoskTrigger.match_result(clear, phrases, min_conf=0.78)
+    assert hit2 == "please help"
+    assert conf2 >= 0.90
+
+
+def test_before_camera_open_preempts_preview_before_intrusion_verify():
+    from firmware import State
+
+    order = []
+    reed = _FakeReed(is_open=True)
+    fw, _cam_opens, alarms, _events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=[_hot_pixels(), _hot_pixels()],
+        person_script=[[(100, 50, 300, 450, 0.82, 0)]] * 15,
+        face_script=[[{"box": (140, 80, 90, 90), "name": "unknown", "distance": 86.0, "match": False, "sharpness": 90.0}]] * 15,
+    )
+    orig_open = fw._open_camera
+
+    def tracked_open():
+        order.append("open_cam")
+        return orig_open()
+
+    fw._before_camera_open = lambda: order.append("stop_preview")
+    fw._open_camera = tracked_open
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: len(alarms) == 1, timeout=2.0)
+        assert order[:2] == ["stop_preview", "open_cam"]
+        assert fw.state == State.ALARM
+    finally:
+        fw.stop()
+
+

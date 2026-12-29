@@ -58,6 +58,8 @@ class CloudSync:
         self._stop = threading.Event()
         self._preview_stop = threading.Event()
         self._capture_cancel = threading.Event()
+        self._preview_thread = None
+        self._capture_thread = None
         self._door_lock = threading.Lock()
         self._pending_door = None
         self._door_signal = threading.Event()
@@ -171,12 +173,28 @@ class CloudSync:
             )
             print("[cloud] 8s clip queued (offline):", video_path)
 
+    def stop_preview(self, wait: bool = True) -> None:
+        """Immediately stop any active cloud face preview/capture and release camera."""
+        self._preview_stop.set()
+        self._capture_cancel.set()
+        if not wait:
+            return
+        for th in (self._preview_thread, self._capture_thread):
+            if th is not None and th.is_alive() and th is not threading.current_thread():
+                th.join(timeout=3.0)
+
     def _capture_snapshot(self, frame=None):
         """Save verification frame (or capture snapshot) and upload if online."""
         if self.media is None:
             return None, None
         snap = self.media.save_frame(frame) if frame is not None else None
         if snap is None:
+            self.stop_preview(wait=True)
+            if self._firmware is not None and self._firmware._before_camera_open:
+                try:
+                    self._firmware._before_camera_open()
+                except Exception:
+                    pass
             snap = self.media.snapshot()
         if not snap:
             return None, None
@@ -377,12 +395,22 @@ class CloudSync:
             self._flush_pending_mode()
 
     def _face_command_loop(self):
-        preview_thread = None
-        capture_thread = None
         train_thread = None
         while not self._stop.is_set():
             wait_sec = 2.0
             try:
+                # Never hold camera in face preview while armed / verifying / alarming
+                fw_state = getattr(getattr(self._firmware, "state", None), "value", "home")
+                if fw_state != "home":
+                    if (
+                        (self._preview_thread is not None and self._preview_thread.is_alive())
+                        or (self._capture_thread is not None and self._capture_thread.is_alive())
+                    ):
+                        print("[cloud] stopping face preview/capture because device is armed (%s)" % fw_state)
+                        self.stop_preview(wait=True)
+                    self._stop.wait(1.5)
+                    continue
+
                 status, label, delete_face = self.client.get_face_enrollment()
                 if delete_face and (train_thread is None or not train_thread.is_alive()):
                     print("[cloud] deleting registered face:", delete_face)
@@ -393,26 +421,26 @@ class CloudSync:
                 if status == "pending":
                     wait_sec = 0.4
                     self._capture_cancel.set()
-                    if preview_thread is None or not preview_thread.is_alive():
+                    if self._preview_thread is None or not self._preview_thread.is_alive():
                         print("[cloud] face preview requested")
                         self._preview_stop.clear()
-                        preview_thread = threading.Thread(
+                        self._preview_thread = threading.Thread(
                             target=self._preview_loop, daemon=True
                         )
-                        preview_thread.start()
+                        self._preview_thread.start()
                 elif status == "capturing":
                     wait_sec = 0.6
                     self._preview_stop.set()
-                    if preview_thread is not None and preview_thread.is_alive():
-                        preview_thread.join(timeout=2.0)
-                    if capture_thread is None or not capture_thread.is_alive():
+                    if self._preview_thread is not None and self._preview_thread.is_alive():
+                        self._preview_thread.join(timeout=2.0)
+                    if self._capture_thread is None or not self._capture_thread.is_alive():
                         print("[cloud] face collection requested")
                         self._capture_cancel.clear()
                         self.client.report_face_status("in_progress", 0)
-                        capture_thread = threading.Thread(
+                        self._capture_thread = threading.Thread(
                             target=self._run_capture, daemon=True
                         )
-                        capture_thread.start()
+                        self._capture_thread.start()
                 elif status == "in_progress":
                     wait_sec = 0.6
                 elif status == "training":
@@ -445,10 +473,18 @@ class CloudSync:
         from face_capture import PreviewStreamer
 
         self._set_voice_paused(True)
+        deadline = time.monotonic() + 90.0  # auto-release camera if user forgets preview open
         try:
             streamer = PreviewStreamer(width=320, height=240, quality=42)
             try:
-                while not self._stop.is_set() and not self._preview_stop.is_set():
+                while (
+                    not self._stop.is_set()
+                    and not self._preview_stop.is_set()
+                    and time.monotonic() < deadline
+                ):
+                    fw_state = getattr(getattr(self._firmware, "state", None), "value", "home")
+                    if fw_state != "home":
+                        break
                     t0 = time.monotonic()
                     raw = streamer.frame_bytes()
                     if raw:

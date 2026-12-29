@@ -65,6 +65,13 @@ def main():
     local_srv = LocalLanServer(firmware=firmware, cloud=cloud, port=args.local_port)
     local_srv.ensure_started()
 
+    def release_previews():
+        if cloud is not None:
+            cloud.stop_preview(wait=True)
+        local_srv.stop_preview(wait=True)
+
+    firmware._before_camera_open = release_previews
+
     ble = None
     if not args.no_ble:
         ble = BleServer(firmware=firmware, cloud=cloud, local_server=local_srv).start()

@@ -85,21 +85,32 @@ def make_buzzer_trigger(duration_sec=None):
 
 
 class VoskTrigger:
-    """Streaming grammar-constrained wake-word detector."""
+    """Streaming full-vocabulary wake-phrase detector with RMS & confidence gates."""
 
     def __init__(self, model_path, phrases, sample_rate=16000, cooldown=5.0,
-                 device=None, gain=None):
+                 device=None, gain=None, min_conf=None, rms_gate=None):
+        import collections
         from vosk import Model, KaldiRecognizer, SetLogLevel
+
         SetLogLevel(-1)
         self.model = Model(model_path)
-        self.phrases = sorted(set(phrases), key=len, reverse=True)
-        grammar = json.dumps(self.phrases + ["[unk]"])
-        self.rec = KaldiRecognizer(self.model, sample_rate, grammar)
+        self.phrases = sorted(
+            set(p.strip().lower() for p in phrases if p.strip()),
+            key=len,
+            reverse=True,
+        )
+        # Use full English vocabulary (NOT narrow 5-phrase grammar) so background
+        # movie dialogue decodes as actual words instead of being forced onto SOS phrases.
+        self.rec = KaldiRecognizer(self.model, sample_rate)
+        self.rec.SetWords(True)
         self.sample_rate = sample_rate
         self.cooldown = cooldown
         self.device = device
         self.gain = MIC["gain"] if gain is None else gain
+        self.min_conf = float(VOICE.get("vosk_min_conf", 0.78) if min_conf is None else min_conf)
+        self.rms_gate = float(VOICE.get("vosk_rms_gate", 1400) if rms_gate is None else rms_gate)
         self._q = queue.Queue(maxsize=32)
+        self._recent_rms = collections.deque(maxlen=8)  # ~2 s peak loudness window
         self._last = 0.0
         self._paused = threading.Event()
 
@@ -116,6 +127,8 @@ class VoskTrigger:
         arr = indata[:, 0].astype(np.float32) if indata.ndim > 1 else indata.reshape(-1).astype(np.float32)
         arr -= arr.mean()
         arr = np.clip(arr * self.gain, -32768.0, 32767.0)
+        rms = float(np.sqrt(np.mean(arr * arr))) if arr.size else 0.0
+        self._recent_rms.append(rms)
         if getattr(self, "_src_rate", self.sample_rate) != self.sample_rate:
             arr = resample_to_16k(arr, self._src_rate, self.sample_rate)
         try:
@@ -123,12 +136,34 @@ class VoskTrigger:
         except queue.Full:
             pass
 
-    def _find(self, text):
-        t = " %s " % text.strip().lower()
-        for p in self.phrases:
-            if " %s " % p in t:
-                return p
-        return None
+    @staticmethod
+    def match_result(result_obj: dict, phrases: list[str], min_conf: float = 0.78):
+        """Match a phrase in a finalized Vosk Result() dict with per-word confidence check.
+
+        Returns (matched_phrase, avg_conf) or (None, 0.0).
+        """
+        words_info = result_obj.get("result") or []
+        if words_info:
+            tokens = [str(w.get("word", "")).strip().lower() for w in words_info]
+            confs = [float(w.get("conf", 0.0)) for w in words_info]
+            for phrase in phrases:
+                p_words = phrase.split()
+                plen = len(p_words)
+                if plen == 0 or plen > len(tokens):
+                    continue
+                for i in range(len(tokens) - plen + 1):
+                    if tokens[i:i + plen] == p_words:
+                        span_confs = confs[i:i + plen]
+                        if min(span_confs) >= min_conf:
+                            return phrase, sum(span_confs) / float(plen)
+            return None, 0.0
+
+        # Fallback if model doesn't emit word-level timing
+        text = " %s " % str(result_obj.get("text", "")).strip().lower()
+        for phrase in phrases:
+            if f" {phrase} " in text:
+                return phrase, 1.0
+        return None, 0.0
 
     def run(self, timeout=None, on_trigger=None):
         import sounddevice as sd
@@ -148,7 +183,10 @@ class VoskTrigger:
                 channels=ch, dtype="int16", device=dev, callback=self._callback
             )
         with stream:
-            print("Listening for:", ", ".join(self.phrases), "(Ctrl+C to stop)")
+            print(
+                "Listening (full-vocab Vosk, rms>=%.0f, conf>=%.2f) for: %s"
+                % (self.rms_gate, self.min_conf, ", ".join(self.phrases))
+            )
             start = time.monotonic()
             while timeout is None or (time.monotonic() - start) < timeout:
                 if self._paused.is_set():
@@ -158,24 +196,32 @@ class VoskTrigger:
                     pcm = self._q.get(timeout=0.5)
                 except queue.Empty:
                     continue
-                if self.rec.AcceptWaveform(pcm):
-                    text = json.loads(self.rec.Result()).get("text", "")
-                    is_final = True
+                if not self.rec.AcceptWaveform(pcm):
+                    continue
+                res_obj = json.loads(self.rec.Result())
+                hit, avg_conf = self.match_result(res_obj, self.phrases, self.min_conf)
+                if not hit:
+                    continue
+                peak_rms = max(self._recent_rms) if self._recent_rms else 0.0
+                if peak_rms < self.rms_gate:
+                    print(
+                        "  [vosk quiet-filtered '%s' rms=%.0f<%.0f conf=%.2f]"
+                        % (hit, peak_rms, self.rms_gate, avg_conf)
+                    )
+                    self.rec.Reset()
+                    continue
+                now = time.monotonic()
+                if now - self._last >= self.cooldown:
+                    self._last = now
+                    print(
+                        "TRIGGER: '%s' (rms=%.0f, conf=%.2f)"
+                        % (hit, peak_rms, avg_conf)
+                    )
+                    self.rec.Reset()
+                    if on_trigger:
+                        on_trigger(hit)
                 else:
-                    text = json.loads(self.rec.PartialResult()).get("partial", "")
-                    is_final = False
-                hit = self._find(text)
-                # Require final result for short 1-word "help" to avoid mid-word false triggers
-                if hit and (is_final or " " in hit or len(hit) >= 7):
-                    now = time.monotonic()
-                    if now - self._last >= self.cooldown:
-                        self._last = now
-                        print("TRIGGER: '%s'" % hit)
-                        self.rec.Reset()
-                        if on_trigger:
-                            on_trigger(hit)
-                    else:
-                        self.rec.Reset()
+                    self.rec.Reset()
 
 
 class WhisperTrigger:

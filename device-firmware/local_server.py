@@ -92,10 +92,14 @@ class LocalLanServer:
             from face_capture import PreviewStreamer
 
             self._set_voice_paused(True)
+            deadline = time.monotonic() + 120.0  # auto-release camera if forgotten open
             try:
                 streamer = PreviewStreamer(width=320, height=240, quality=45)
                 try:
-                    while True:
+                    while time.monotonic() < deadline:
+                        fw_state = getattr(getattr(self.firmware, "state", None), "value", "home")
+                        if fw_state != "home":
+                            break
                         with self._preview_lock:
                             clients = self._preview_clients
                         with self._state_lock:
@@ -119,11 +123,15 @@ class LocalLanServer:
         self._preview_thread = threading.Thread(target=_loop, daemon=True)
         self._preview_thread.start()
 
-    def stop_preview(self) -> None:
+    def stop_preview(self, wait: bool = False) -> None:
         self._capture_cancel.set()
         self.revoke_lan_token()
         with self._preview_lock:
             self._preview_clients = 0
+        if wait:
+            for th in (self._preview_thread, self._capture_thread):
+                if th is not None and th.is_alive() and th is not threading.current_thread():
+                    th.join(timeout=3.0)
 
     def ensure_started(self) -> None:
         if self._thread is not None and self._thread.is_alive():

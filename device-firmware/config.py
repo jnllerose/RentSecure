@@ -110,12 +110,14 @@ _VOSK_DIR = _BASE_DIR / "models" / "vosk-model-small-en-us-0.15"
 VOICE = {
     "engine": "vosk" if _VOSK_DIR.is_dir() else "whisper",  # prefer lightweight Vosk (capstone spec) when installed
     "vosk_model": "models/vosk-model-small-en-us-0.15",
-    "phrases": ["help me", "emergency", "call police", "intruder", "please help", "help"],
+    "phrases": ["help me", "please help", "call police", "emergency help", "intruder alert"],
+    "vosk_min_conf": 0.78,       # minimum per-word Vosk confidence (filters muffled movie audio)
+    "vosk_rms_gate": 1400,       # require clear in-room speech loudness (skips quiet TV/speakers)
     "whisper_model": "tiny.en",  # fallback English Whisper model for Pi 4B 2GB
     "whisper_chunk_sec": 3.0,    # seconds per audio chunk
     "whisper_rms_gate": 2400,    # require a clear, loud distress call above room noise
     "sample_rate": 16000,
-    "cooldown_sec": 15.0,        # prevent rapid duplicate triggers
+    "cooldown_sec": 20.0,        # prevent rapid duplicate triggers
     "buzzer_alert_sec": 1.5,     # seconds to sound buzzer on standalone wake-word test
 }
 
