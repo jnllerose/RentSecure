@@ -191,13 +191,6 @@ class WhisperTrigger:
         self._last = 0.0
         self._paused = threading.Event()
 
-    def pause(self):
-        """Temporarily pause Whisper chunks so camera/YOLO has full Pi CPU."""
-        self._paused.set()
-
-    def resume(self):
-        self._paused.clear()
-
         # Prefer faster-whisper (int8, 2 threads); fall back to pywhispercpp
         try:
             from faster_whisper import WhisperModel
@@ -212,6 +205,13 @@ class WhisperTrigger:
             from pywhispercpp.model import Model as WhisperCppModel
             self.backend = "pywhispercpp"
             self.model = WhisperCppModel(self.model_size, n_threads=cpu_threads)
+
+    def pause(self):
+        """Temporarily pause Whisper chunks so camera/YOLO has full Pi CPU."""
+        self._paused.set()
+
+    def resume(self):
+        self._paused.clear()
 
     def transcribe(self, audio_16k_float32):
         """Transcribe 16 kHz mono float32 audio in [-1, 1]. Returns (hit_phrase, text)."""
