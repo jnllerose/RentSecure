@@ -104,8 +104,18 @@ class CloudSync:
         alarm_type = state.get("type", "intrusion")
         verify_details = state.get("details", "")
         frame = state.get("frame")
+        people_count = max(1, int(state.get("people_count") or 1))
 
-        image_url, media_path = self._capture_snapshot(frame)
+        if alarm_type == "voice_sos" and not self.settings.get("voice_sos_alerts", True):
+            print("[cloud] voice SOS alert suppressed (disabled in app settings)")
+            return
+
+        if alarm_type == "intrusion" and not self.settings.get("intrusion_alerts", True):
+            print("[cloud] intrusion alert suppressed (disabled in app settings)")
+            return
+
+        want_snap = bool(self.settings.get("snapshot_alerts", True))
+        image_url, media_path = self._capture_snapshot(frame) if want_snap else (None, None)
 
         if alarm_type == "voice_sos":
             ok, event_id = self.report(
@@ -122,18 +132,24 @@ class CloudSync:
             )
             return
 
+        ppl_word = "person" if people_count == 1 else "people"
+        title = (
+            "Unregistered person detected (1 person)"
+            if people_count == 1
+            else f"Unregistered people detected ({people_count} people)"
+        )
         recording_note = (
-            f"{verify_details} · recording {int(self.clip_duration)}s clip…"
+            f"{people_count} {ppl_word} entered · {verify_details} · recording {int(self.clip_duration)}s clip…"
             if self.media is not None and verify_details
             else (
-                f"Recording {int(self.clip_duration)}s clip…"
+                f"{people_count} {ppl_word} entered · Recording {int(self.clip_duration)}s clip…"
                 if self.media is not None
-                else verify_details
+                else f"{people_count} {ppl_word} entered · {verify_details}".strip(" ·")
             )
         )
         ok, event_id = self.report(
             "Intrusion",
-            "Unregistered person detected",
+            title,
             details=recording_note,
             image_url=image_url,
             media_path=media_path,
@@ -142,7 +158,7 @@ class CloudSync:
         self._start_sms_escalation(
             event_id,
             "intrusion",
-            "RentSecure INTRUSION ALERT: Unregistered person detected! Reply OK if safe.",
+            f"RentSecure INTRUSION ALERT: {people_count} unregistered {ppl_word} detected! Reply OK if safe.",
         )
 
         if self.media is None:
@@ -312,6 +328,14 @@ class CloudSync:
             self.settings.update(data["settings"])
             if self._firmware is not None:
                 self._firmware.buzzer_enabled = bool(self.settings.get("device_sounds", True))
+                if hasattr(self._firmware, "set_voice_sos_enabled"):
+                    self._firmware.set_voice_sos_enabled(
+                        bool(self.settings.get("voice_sos_alerts", True))
+                    )
+                else:
+                    self._firmware.voice_sos_enabled = bool(
+                        self.settings.get("voice_sos_alerts", True)
+                    )
         if save:
             try:
                 CONFIG_CACHE_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -328,7 +352,7 @@ class CloudSync:
 
     def _config_loop(self):
         while not self._stop.is_set():
-            self._stop.wait(60.0)
+            self._stop.wait(15.0)
             if self._stop.is_set():
                 break
             self._sync_config()
@@ -464,6 +488,8 @@ class CloudSync:
 
     def _set_voice_paused(self, paused: bool) -> None:
         if self._firmware is None or self._firmware.voice is None:
+            return
+        if not paused and not getattr(self._firmware, "voice_sos_enabled", True):
             return
         fn = "pause" if paused else "resume"
         if hasattr(self._firmware.voice, fn):

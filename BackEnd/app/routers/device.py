@@ -188,14 +188,20 @@ def device_event(
     state = _get_or_create_state(db)
     state.last_seen = datetime.now(timezone.utc).isoformat()
     out = insert_event(db, payload, user_id=device.get("owner_user_id"))
-    push.notify_event(
-        db,
-        event_id=out.id,
-        event_type=out.type,
-        title=out.title,
-        details=out.details,
-        owner_user_id=device.get("owner_user_id"),
+    cfg = read_settings(db)
+    should_push = (
+        (out.type == "Voice SOS" and cfg.voice_sos_alerts)
+        or (out.type == "Intrusion" and cfg.intrusion_alerts)
     )
+    if should_push:
+        push.notify_event(
+            db,
+            event_id=out.id,
+            event_type=out.type,
+            title=out.title,
+            details=out.details,
+            owner_user_id=device.get("owner_user_id"),
+        )
     return out
 
 

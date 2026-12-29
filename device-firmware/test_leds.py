@@ -10,8 +10,8 @@ What you learn:
   * Common cathode: all three cathodes share one GND pin; each anode is a GPIO.
   * Setting a GPIO HIGH (3.3V) forward-biases the LED through its 220-ohm
     resistor; LOW (0V) turns it off. That is "active-high" driving.
-  * In the real system: steady YELLOW = Home, steady GREEN = Away/armed,
-    blinking RED = alarm, blinking YELLOW = countdown, steady RED = fault.
+  * In the real system: steady GREEN = Home / Standby, steady YELLOW = Away/armed,
+    blinking YELLOW = exit delay countdown, blinking RED = alarm, steady RED = fault.
 
 Run:
   python3 test_leds.py

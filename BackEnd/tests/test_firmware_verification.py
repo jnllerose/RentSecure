@@ -520,3 +520,72 @@ def test_before_camera_open_preempts_preview_before_intrusion_verify():
         fw.stop()
 
 
+def test_people_count_tracks_multiple_entrants_and_ignores_single_frame_glitch():
+    from firmware import compute_people_count
+
+    assert compute_people_count([]) == 0
+    assert compute_people_count([1, 1, 1]) == 1
+    # 1-frame double-box glitch stays 1
+    assert compute_people_count([1, 2, 1, 1]) == 1
+    # 2 people seen across >=2 frames -> 2
+    assert compute_people_count([1, 2, 2, 2, 1]) == 2
+    # 3 people seen across >=2 frames -> 3
+    assert compute_people_count([2, 3, 3, 2]) == 3
+
+
+def test_owner_verified_with_real_ov5647_sharpness_and_clahe_distance():
+    from firmware import State
+
+    reed = _FakeReed(is_open=True)
+    # Real OV5647 measurements: sharpness ~21.8, CLAHE LBPH dist ~61.1 against threshold 70
+    face_script = [
+        [{"box": (232, 105, 176, 176), "name": "Edimar", "distance": 61.1, "match": True, "sharpness": 21.8}],
+        [{"box": (232, 105, 176, 176), "name": "Edimar", "distance": 60.4, "match": True, "sharpness": 20.5}],
+        [{"box": (232, 105, 176, 176), "name": "Edimar", "distance": 62.0, "match": True, "sharpness": 22.1}],
+    ]
+    fw, _cam_opens, alarms, events, mode_changes = _make_fw(
+        reed=reed,
+        thermal_script=[_hot_pixels(), _hot_pixels()],
+        person_script=[[(118, 22, 469, 476, 0.92, 0)]] * 15,
+        face_script=face_script,
+    )
+    fw.face.threshold = 70.0
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: fw.state == State.HOME and mode_changes == ["Home"], timeout=2.0)
+        assert alarms == []
+        assert any(et == "owner" and "Edimar" in details and "1 person" in details for et, details in events)
+    finally:
+        fw.stop()
+
+
+def test_voice_sos_respects_app_setting_disabled():
+    from firmware import Firmware, State
+
+    class _StubVoice:
+        def __init__(self):
+            self.paused = False
+
+        def pause(self):
+            self.paused = True
+
+        def resume(self):
+            self.paused = False
+
+        def run(self, on_trigger=None):
+            on_trigger("help me")
+
+    fw = Firmware(init_hardware=False)
+    fw.voice = _StubVoice()
+    fw.state = State.HOME
+    alarms = []
+    fw._on_alarm = lambda p: alarms.append(p)
+
+    fw.set_voice_sos_enabled(False)
+    assert fw.voice.paused is True
+    fw._voice_loop()
+    assert alarms == []
+    assert fw.state == State.HOME
+
+
+

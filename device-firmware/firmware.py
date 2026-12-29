@@ -41,6 +41,22 @@ class State(Enum):
     ALARM = "alarm"
 
 
+def compute_people_count(frame_counts: list[int]) -> int:
+    """Estimate how many people entered from per-frame YOLO person counts.
+
+    Returns the highest simultaneous count k >= 2 observed on at least 2 frames
+    (preventing 1-frame double-box glitches from inflating the count), or 1 if
+    at least one person frame was observed.
+    """
+    if not frame_counts:
+        return 0
+    max_seen = max(frame_counts)
+    for k in range(max_seen, 1, -1):
+        if sum(1 for c in frame_counts if c >= k) >= 2:
+            return k
+    return 1
+
+
 def evaluate_verification_votes(
     *,
     frames_checked: int,
@@ -150,6 +166,7 @@ class Firmware:
         self._pre_alarm_state = State.HOME
         self._require_paired = bool(init_hardware)
         self.buzzer_enabled = True
+        self.voice_sos_enabled = True
         self._stop = threading.Event()
         self._state_lock = threading.RLock()
         self._face_lock = threading.Lock()
@@ -258,6 +275,19 @@ class Firmware:
         except Exception as e:
             print("[firmware] voice init failed:", e)
 
+    def set_voice_sos_enabled(self, enabled: bool) -> None:
+        """Enable or disable Voice SOS alerts according to user app settings."""
+        enabled = bool(enabled)
+        changed = self.voice_sos_enabled != enabled
+        self.voice_sos_enabled = enabled
+        if changed:
+            self._log("voice SOS alerts %s (app settings)" % ("ENABLED" if enabled else "DISABLED"))
+        if self.voice is not None:
+            if not enabled and hasattr(self.voice, "pause"):
+                self.voice.pause()
+            elif enabled and self.state != State.VERIFYING and hasattr(self.voice, "resume"):
+                self.voice.resume()
+
     # -------------------------------------------------------------- door state
     def _door_open(self) -> bool:
         if self.reed is None:
@@ -277,6 +307,7 @@ class Firmware:
                 self.state = State.EXIT_DELAY
                 started = True
         if started:
+            self._set_led("green", False)
             self._log("arming (exit delay %.0fs)" % self.exit_delay)
             if notify_mode_change and self._on_mode_change:
                 self._on_mode_change("Away")
@@ -296,9 +327,9 @@ class Firmware:
                 changed = True
         if changed:
             self._silence_alarm()
-            self._set_led("green", False)
+            self._set_led("yellow", False)
             self._set_led("red", False)
-            self._set_led("yellow", True)  # Home = steady yellow
+            self._set_led("green", True)  # Home / Standby = steady green
             self._log("disarmed (HOME)")
             if notify_mode_change and self._on_mode_change:
                 self._on_mode_change("Home")
@@ -314,8 +345,8 @@ class Firmware:
                 self.state = State.AWAY
                 became_away = True
         if became_away:
-            self._set_led("yellow", False)
-            self._set_led("green", True)  # Away = steady green
+            self._set_led("green", False)
+            self._set_led("yellow", True)  # Away / Armed = steady yellow
             self._log("armed (AWAY)")
             if self._door_open():
                 self._log("door is OPEN at arming -> starting instant DOOR_WATCH")
@@ -326,7 +357,8 @@ class Firmware:
         if self.voice is not None:
             threading.Thread(target=self._voice_loop, daemon=True).start()
 
-        self._set_led("yellow", True)  # Home on boot
+        self._set_led("yellow", False)
+        self._set_led("green", True)  # Home / Standby on boot = steady green
         self._log("running (HOME)")
         last_door = self._door_open()
         pending_door = last_door
@@ -363,8 +395,8 @@ class Firmware:
         with self._state_lock:
             if self.state in (State.DOOR_WATCH, State.VERIFYING, State.ALARM):
                 self.state = State.AWAY
-        self._set_led("yellow", False)
-        self._set_led("green", True)
+        self._set_led("green", False)
+        self._set_led("yellow", True)  # Away / Armed = steady yellow
 
     # --------------------------------------------------- stage 1: door watch
     def _read_thermal_pixels(self) -> list[float] | None:
@@ -474,24 +506,36 @@ class Firmware:
                     self.state = State.VERIFYING
 
                 self._log("heat confirmed -> Stage 2 camera verification (YOLO + consensus LBPH)…")
-                decision, owner_name, frame, summary = self._verify_camera(thermal_hits=hits)
+                decision, owner_name, frame, summary, people_count = self._verify_camera(
+                    thermal_hits=hits
+                )
 
                 if self.state != State.VERIFYING:
                     self._log("verification aborted (mode changed)")
                     return
 
                 if decision == "owner":
+                    ppl_label = "1 person" if people_count == 1 else f"{people_count} people"
                     self._emit_event(
                         "owner",
-                        "Owner verified (%s) — auto-disarmed (%s)" % (owner_name, summary),
+                        "Owner verified (%s · %s) — auto-disarmed (%s)"
+                        % (owner_name, ppl_label, summary),
                     )
-                    self._log("owner verified (%s): auto-disarming to HOME" % owner_name)
+                    self._log(
+                        "owner verified (%s, %s): auto-disarming to HOME"
+                        % (owner_name, ppl_label)
+                    )
                     self.disarm(notify_mode_change=True)
                     return
 
                 if decision == "intruder":
                     # 2A: fire alarm immediately (0 s extra delay) so 8s clip catches entry
-                    self._trigger_alarm(frame=frame, source="intrusion", details=summary)
+                    self._trigger_alarm(
+                        frame=frame,
+                        source="intrusion",
+                        details=summary,
+                        people_count=people_count,
+                    )
                     return
 
                 # decision == "no_person": heat was non-human -> silent filter, keep watching
@@ -534,12 +578,12 @@ class Firmware:
         IR-normalized YOLOv8n + sharpness-gated consensus LBPH across all
         detected person boxes.
 
-        Returns (decision, owner_name, best_frame, summary) where decision is
+        Returns (decision, owner_name, best_frame, summary, people_count) where decision is
         "owner", "intruder", or "no_person".
         """
         thermal_avail = self.thermal_bus is not None and self.thermal_addr is not None
         if self.person is None and not thermal_avail:
-            return "intruder", None, None, "sensors disabled"
+            return "intruder", None, None, "sensors disabled", 1
 
         if self.voice is not None and hasattr(self.voice, "pause"):
             self.voice.pause()
@@ -571,11 +615,13 @@ class Firmware:
                         None,
                         None,
                         f"camera busy/unavailable during verification (thermal_hits={thermal_hits})",
+                        0,
                     )
             cam_window = max(3.5, self.verify_window)
             deadline = time.monotonic() + cam_window
             frames_checked = 0
             person_hits = 0
+            frame_person_counts: list[int] = []
             max_person_conf = 0.0
             face_frames = 0
             blur_frames = 0
@@ -587,8 +633,8 @@ class Firmware:
 
             with self._face_lock:
                 face_rec = self.face
-            threshold = float(getattr(face_rec, "threshold", MODELS.get("face_threshold", 60.0)))
-            min_sharpness = float(MODELS.get("min_face_sharpness", 35.0))
+            threshold = float(getattr(face_rec, "threshold", MODELS.get("face_threshold", 70.0)))
+            min_sharpness = float(MODELS.get("min_face_sharpness", 8.0))
             sprint_conf = float(MODELS.get("sprint_person_conf", 0.55))
 
             while (
@@ -608,6 +654,7 @@ class Firmware:
                     has_person = len(dets) > 0
                     if has_person:
                         person_hits += 1
+                        frame_person_counts.append(len(dets))
                         frame_conf = max(
                             (float(d[4]) for d in dets if len(d) >= 5),
                             default=float(MODELS.get("person_conf", 0.26)),
@@ -619,6 +666,7 @@ class Firmware:
                 elif bgr is None and self.person is None:
                     has_person = True
                     person_hits += 1
+                    frame_person_counts.append(1)
                     max_person_conf = 1.0
 
                 face_msg = "skipped"
@@ -663,27 +711,29 @@ class Firmware:
                     early=True,
                 )
                 if early_dec == "owner":
+                    ppl = compute_people_count(frame_person_counts)
                     chosen = best_face_frame if best_face_frame is not None else best_frame
                     summary = (
                         f"owner consensus ({owner_votes[early_name]}/{frames_checked} frames, "
-                        f"med={early_med:.1f}, thermal={thermal_hits})"
+                        f"med={early_med:.1f}, people={ppl}, thermal={thermal_hits})"
                     )
-                    return "owner", early_name, chosen, summary
+                    return "owner", early_name, chosen, summary, ppl
                 if early_dec == "intruder":
+                    ppl = compute_people_count(frame_person_counts)
                     chosen = best_face_frame if best_face_frame is not None else best_frame
                     summary = (
-                        f"intruder consensus (thermal={thermal_hits}, "
+                        f"intruder consensus (people={ppl}, thermal={thermal_hits}, "
                         f"person={person_hits}/{frames_checked}, unknown={unknown_votes}, "
                         f"blur={blur_frames})"
                     )
-                    return "intruder", None, chosen, summary
+                    return "intruder", None, chosen, summary, ppl
 
                 elapsed = time.monotonic() - t0
                 if elapsed < self.verify_frame_interval:
                     time.sleep(self.verify_frame_interval - elapsed)
 
             if self.state != State.VERIFYING:
-                return "no_person", None, None, "aborted"
+                return "no_person", None, None, "aborted", 0
 
             chosen_frame = best_face_frame if best_face_frame is not None else best_frame
             decision, best_name, best_med = evaluate_verification_votes(
@@ -705,23 +755,24 @@ class Firmware:
                     f"no human verified ({person_hits}/{frames_checked} frames, "
                     f"max_conf={max_person_conf:.2f})"
                 )
-                return "no_person", None, chosen_frame, summary
+                return "no_person", None, chosen_frame, summary, 0
 
+            ppl = compute_people_count(frame_person_counts)
             if decision == "owner":
                 summary = (
                     f"owner consensus ({owner_votes[best_name]}/{frames_checked} frames, "
-                    f"med={best_med:.1f}, unknown={unknown_votes}, thermal={thermal_hits})"
+                    f"med={best_med:.1f}, people={ppl}, unknown={unknown_votes}, thermal={thermal_hits})"
                 )
-                return "owner", best_name, chosen_frame, summary
+                return "owner", best_name, chosen_frame, summary, ppl
 
             total_owner = sum(owner_votes.values())
             summary = (
-                f"heat + person verified (thermal={thermal_hits}, "
+                f"heat + person verified (people={ppl}, thermal={thermal_hits}, "
                 f"person={person_hits}/{frames_checked}, max_conf={max_person_conf:.2f}, "
                 f"faces={face_frames}, owner={total_owner}, unknown={unknown_votes}, "
                 f"blur={blur_frames})"
             )
-            return "intruder", None, chosen_frame, summary
+            return "intruder", None, chosen_frame, summary, ppl
         finally:
             if picam2 is not None:
                 try:
@@ -731,7 +782,7 @@ class Firmware:
                     pass
                 # Brief power-rail settle gap before any GSM LTE TX burst
                 time.sleep(0.2)
-            if self.voice is not None and hasattr(self.voice, "resume"):
+            if self.voice is not None and self.voice_sos_enabled and hasattr(self.voice, "resume"):
                 self.voice.resume()
 
     def _check_faces(
@@ -804,7 +855,9 @@ class Firmware:
         return "none", None, 999.0
 
     # ------------------------------------------------------------------ alarm
-    def _trigger_alarm(self, frame=None, source="intrusion", details="") -> None:
+    def _trigger_alarm(
+        self, frame=None, source="intrusion", details="", people_count: int = 1
+    ) -> None:
         triggered = False
         with self._state_lock:
             if self.state != State.ALARM:
@@ -815,7 +868,14 @@ class Firmware:
             self._log("ALARM CONFIRMED (%s) %s" % (source, details))
             threading.Thread(target=self._run_alarm, daemon=True).start()
             if self._on_alarm:
-                self._on_alarm({"frame": frame, "type": source, "details": details})
+                self._on_alarm(
+                    {
+                        "frame": frame,
+                        "type": source,
+                        "details": details,
+                        "people_count": int(people_count),
+                    }
+                )
 
     def _run_alarm(self) -> None:
         deadline = time.monotonic() + self.alarm_duration
@@ -832,8 +892,8 @@ class Firmware:
                 with self._state_lock:
                     if self.state == State.ALARM:
                         self.state = State.HOME
-                self._set_led("green", False)
-                self._set_led("yellow", True)
+                self._set_led("yellow", False)
+                self._set_led("green", True)  # Home / Standby = steady green
                 self._log("alarm ended -> returning to HOME (was disarmed)")
             else:
                 self._to_away()
@@ -865,6 +925,9 @@ class Firmware:
         def on_sos(phrase):
             if not self._is_paired():
                 self._log("VOICE SOS ignored (device unpaired): '%s'" % phrase)
+                return
+            if not self.voice_sos_enabled:
+                self._log("VOICE SOS ignored (disabled in app settings): '%s'" % phrase)
                 return
             self._log("VOICE SOS: '%s'" % phrase)
             self._trigger_alarm(source="voice_sos", details="Heard wake phrase: %s" % phrase)

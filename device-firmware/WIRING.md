@@ -89,8 +89,8 @@ SMBJ5.0A TVS diode** across 5 V and GND):
 | Wire color | Raspberry Pi pin | Signal | Meaning |
 | :--- | :--- | :--- | :--- |
 | Red | Pin 29 (GPIO 5) | Red LED anode | Blinking = Alarm, Steady = Fault |
-| Green | Pin 16 (GPIO 23) | Green LED anode | Steady = Away (Armed) |
-| Yellow | Pin 13 (GPIO 27) | Yellow LED anode | Steady = Home, Blinking = Exit/Entry Delay |
+| Green | Pin 16 (GPIO 23) | Green LED anode | Steady = Home (Standby / Disarmed) |
+| Yellow | Pin 13 (GPIO 27) | Yellow LED anode | Steady = Away (Armed), Blinking = Exit Delay |
 | Common | **Pin 25 (GND)** or GND Bus | Common cathode | ✅ Moved off Pin 6 so UPS GND uses Pin 6 |
 
 ### 2.5 Active Buzzer (3-pin Module)

@@ -242,10 +242,10 @@ class FaceRecognizer:
             rx2 = min(w_img, x2 + int(bw * 0.1))
             ry1 = max(0, y1 - int(bh * 0.1))
             ry2 = min(h_img, y1 + int(bh * 0.7))
-            if rx2 - rx1 < 65 or ry2 - ry1 < 65:
+            if rx2 - rx1 < 48 or ry2 - ry1 < 48:
                 continue
             roi = frame[ry1:ry2, rx1:rx2]
-            for (fx, fy, fw, fh) in detect_faces(roi):
+            for (fx, fy, fw, fh) in detect_faces(roi, min_neighbors=5, min_size=(48, 48)):
                 crop = roi[fy:fy + fh, fx:fx + fw]
                 label, dist, name, is_match = self.recognize(crop)
                 results.append({

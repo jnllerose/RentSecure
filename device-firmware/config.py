@@ -127,9 +127,9 @@ VOICE = {
 MODELS = {
     "face_recognizer": "models/face_recognizer.yml",    # OpenCV LBPH .yml (owner)
     "face_labels": "models/face_labels.json",           # {"0": "owner"} label map
-    "face_threshold": 60.0,                             # stricter LBPH threshold (was 75.0)
+    "face_threshold": 70.0,                             # calibrated for CLAHE LBPH on OV5647
     "face_size": 200,                                   # must match train_face.py
-    "min_face_sharpness": 35.0,                         # Laplacian variance floor (skips blurry frames)
+    "min_face_sharpness": 8.0,                          # calibrated for OV5647 (in-focus med ~22, skips severe blur)
     "person_detector": "models/yolov8n_ncnn_model",     # lightweight NCNN YOLOv8n (320x320)
     "person_conf": 0.26,                                # tuned for close-up / partial-body entry
     "sprint_person_conf": 0.55,                         # single high-conf frame catches fast sprint entry

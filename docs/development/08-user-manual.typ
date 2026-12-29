@@ -35,9 +35,9 @@ sensor pipeline:
   stroke: 0.6pt,
   inset: 5pt,
   [*LED*], [*Pattern*], [*Meaning*],
-  [Yellow (`GPIO 27`)], [Steady ON], [*Home Mode (Disarmed)* — door sensor idle; Voice SOS active once paired],
+  [Green (`GPIO 23`)], [Steady ON], [*Home Mode (Standby / Disarmed)* — door sensor idle; Voice SOS active once paired (if enabled in Settings)],
   [Yellow (`GPIO 27`)], [Blinking], [*Exit Delay (30 s)* — arming countdown so you can leave and shut the door],
-  [Green (`GPIO 23`)], [Steady ON], [*Away Mode (Armed)* — instant `DOOR_WATCH` ready when door opens],
+  [Yellow (`GPIO 27`)], [Steady ON], [*Away Mode (Armed)* — instant `DOOR_WATCH` ready when door opens],
   [Red (`GPIO 5`)], [Blinking + Buzzer], [*ALARM* — Intrusion or Voice SOS triggered (60 s siren + video + alerts)],
 )
 
@@ -90,7 +90,7 @@ A factory-fresh or reset RentSecure unit stays quietly in standby (no alerts
 until paired) and advertises over Bluetooth as `RentSecure-XXXX` (where `XXXX`
 is the first 4 characters of its Device ID):
 
-+ Power on the Pi via the 5 V 3 A UPS and wait ~10 seconds until the *Yellow
++ Power on the Pi via the 5 V 3 A UPS and wait ~10 seconds until the *Green
   LED* turns steady ON.
 + Turn on *Bluetooth* on your phone. In the RentSecure app, open *Settings →
   Bluetooth Setup* (or *Devices → Bluetooth Control*).
@@ -167,7 +167,7 @@ automatically disarms the alarm without needing your phone.
   *Bluetooth Control* if offline).
 + The Yellow LED blinks for the *30-second Exit Delay* so you can step out and
   close the door.
-+ Once armed, the *Green LED* stays steady ON and the camera remains *OFF*.
++ Once armed, the *Yellow LED* stays steady ON and the camera remains *OFF*.
 
 === What Happens When the Door Opens While Armed
 + *Instant Thermal `DOOR_WATCH` (`t = 0 s`, camera OFF):* The AMG8833
@@ -180,7 +180,7 @@ automatically disarms the alarm without needing your phone.
   verifying faces strictly inside detected human bodies:
   - *Non-human heat (hot air/sunlight):* Silently filtered as a false alarm;
     resumes `DOOR_WATCH` after an 8 s cooldown.
-  - *Registered owner verified:* Automatically *disarms to `Home` mode* (Yellow
+  - *Registered owner verified:* Automatically *disarms to `Home` mode* (Green
     LED ON) and updates the mobile app—no alarm sounds!
   - *Unknown, masked, or unregistered person:* Triggers an *immediate alarm*:
     + Pi buzzer sounds & Red LED blinks for 60 seconds.
@@ -205,7 +205,7 @@ Clearly say any of these phrases to trigger an immediate Voice SOS alert +
 snapshot + Push + 4G SMS escalation:
 
 #align(center)[
-  `help me` · `please help` · `emergency` · `call police` · `intruder` · `help`
+  `help me` · `please help` · `call police` · `emergency help` · `intruder alert`
 ]
 
 - When a Voice SOS alarm triggered in *Home* mode finishes its 60-second timer,

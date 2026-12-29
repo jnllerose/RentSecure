@@ -72,6 +72,8 @@ class LocalLanServer:
     def _set_voice_paused(self, paused: bool) -> None:
         if self.firmware is None or self.firmware.voice is None:
             return
+        if not paused and not getattr(self.firmware, "voice_sos_enabled", True):
+            return
         fn = "pause" if paused else "resume"
         if hasattr(self.firmware.voice, fn):
             getattr(self.firmware.voice, fn)()
