@@ -470,18 +470,19 @@ class CloudSync:
             getattr(self._firmware.voice, fn)()
 
     def _preview_loop(self):
-        from face_capture import PreviewStreamer
+        from face_capture import PreviewStreamer, list_registered_faces
+        from config import MODELS
 
         self._set_voice_paused(True)
         deadline = time.monotonic() + 90.0  # auto-release camera if user forgets preview open
+        timed_out = False
         try:
             streamer = PreviewStreamer(width=320, height=240, quality=42)
             try:
-                while (
-                    not self._stop.is_set()
-                    and not self._preview_stop.is_set()
-                    and time.monotonic() < deadline
-                ):
+                while not self._stop.is_set() and not self._preview_stop.is_set():
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        break
                     fw_state = getattr(getattr(self._firmware, "state", None), "value", "home")
                     if fw_state != "home":
                         break
@@ -494,6 +495,17 @@ class CloudSync:
                         self._preview_stop.wait(0.065 - elapsed)
             finally:
                 streamer.close()
+            if timed_out and not self._preview_stop.is_set():
+                # Clear stale 'pending' status on backend so preview doesn't reopen forever
+                faces = list_registered_faces()
+                has_model = Path(MODELS["face_recognizer"]).exists()
+                total = sum(f["image_count"] for f in faces)
+                self.client.report_face_status(
+                    "trained" if (has_model and faces) else "not_enrolled",
+                    total,
+                    faces=faces,
+                )
+                print("[cloud] face preview timed out after 90s — released camera")
         except Exception as e:
             print("[cloud] preview error:", e)
         finally:
