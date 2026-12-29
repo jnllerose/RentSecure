@@ -170,6 +170,8 @@ class Firmware:
         self._stop = threading.Event()
         self._state_lock = threading.RLock()
         self._face_lock = threading.Lock()
+        self._thermal_lock = threading.Lock()
+        self._thermal_baseline: list[float] | None = None
 
         self.reed = None
         self.buzzer = None
@@ -315,6 +317,8 @@ class Firmware:
                 self.state = State.EXIT_DELAY
                 started = True
         if started:
+            with self._thermal_lock:
+                self._thermal_baseline = None
             self._set_led("green", False)
             self._log("arming (exit delay %.0fs)" % self.exit_delay)
             if notify_mode_change and self._on_mode_change:
@@ -359,6 +363,8 @@ class Firmware:
             if self._door_open():
                 self._log("door is OPEN at arming -> starting instant DOOR_WATCH")
                 self._on_door_open()
+            else:
+                self._update_thermal_baseline(reset=True)
 
     # -------------------------------------------------------------- main loop
     def run(self) -> None:
@@ -371,6 +377,7 @@ class Firmware:
         last_door = self._door_open()
         pending_door = last_door
         pending_since = time.monotonic()
+        last_bg_sample = 0.0
         if self._on_door_change:
             self._on_door_change(last_door)
 
@@ -387,6 +394,13 @@ class Firmware:
                     self._on_door_change(door)
                 if door:
                     self._on_door_open()
+            if (
+                self.state == State.AWAY
+                and not door
+                and (now - last_bg_sample) >= 2.0
+            ):
+                self._update_thermal_baseline(reset=False)
+                last_bg_sample = now
             time.sleep(0.05)
 
     def _on_door_open(self) -> None:
@@ -412,39 +426,81 @@ class Firmware:
             return None
         from test_thermal import read_pixels
 
-        return read_pixels(self.thermal_bus, self.thermal_addr)
+        with self._thermal_lock:
+            return read_pixels(self.thermal_bus, self.thermal_addr)
 
-    def _sample_thermal(self) -> tuple[bool, float, float, int]:
-        """Take one AMG8833 reading. Returns (is_hot, ambient_c, max_c, hot_pixels)."""
+    def _update_thermal_baseline(self, reset: bool = False) -> None:
+        """Learn/update per-pixel empty-room baseline while AWAY with door closed.
+
+        Cancels static warm enclosure bezel edges and prevents a person standing
+        close to the 8x8 sensor from dragging the frame median upward.
+        """
+        if self.thermal_bus is None or self.thermal_addr is None:
+            return
+        try:
+            pixels = self._read_thermal_pixels()
+        except Exception:
+            return
+        if not pixels:
+            return
+        with self._thermal_lock:
+            if reset or self._thermal_baseline is None or len(self._thermal_baseline) != len(pixels):
+                self._thermal_baseline = [float(p) for p in pixels]
+            else:
+                alpha = 0.25
+                self._thermal_baseline = [
+                    (1.0 - alpha) * b + alpha * float(p)
+                    for b, p in zip(self._thermal_baseline, pixels)
+                ]
+
+    def _sample_thermal(
+        self, baseline: list[float] | None = None
+    ) -> tuple[bool, float, float, int, int, int]:
+        """Take one AMG8833 reading.
+
+        Returns (is_hot, ambient_c, max_c, hot_pixels, spatial_hot, baseline_hot).
+        """
         pixels = self._read_thermal_pixels()
         if pixels is None:
-            return True, 0.0, 0.0, 0  # no sensor attached -> fall through to camera
+            return True, 0.0, 0.0, 0, 0, 0  # no sensor attached -> fall through to camera
         ambient = float(statistics.median(pixels))
         max_t = float(max(pixels))
-        hot = sum(
-            1
-            for t in pixels
-            if t >= ambient + THERMAL["hot_delta_c"] and t > THERMAL["hot_min_c"]
+        hot_delta = float(THERMAL.get("hot_delta_c", 1.75))
+        bg_delta = float(THERMAL.get("baseline_delta_c", 1.5))
+        hot_min = float(THERMAL.get("hot_min_c", 25.0))
+        hot_min_px = int(THERMAL.get("hot_min_pixels", 3))
+
+        spatial_hot = sum(
+            1 for t in pixels if t >= ambient + hot_delta and t > hot_min
         )
+        baseline_hot = 0
+        if baseline is not None and len(baseline) == len(pixels):
+            baseline_hot = sum(
+                1
+                for t, b in zip(pixels, baseline)
+                if t >= b + bg_delta and t > hot_min
+            )
         strong_close = (
-            hot >= 2
-            and max_t >= (ambient + THERMAL["hot_delta_c"] + 1.0)
-            and max_t > 26.5
+            spatial_hot >= 2
+            and max_t >= (ambient + max(hot_delta + 1.25, 3.0))
+            and max_t > 27.5
         )
-        is_hot = hot >= THERMAL["hot_min_pixels"] or strong_close
-        return is_hot, ambient, max_t, hot
+        hot = max(spatial_hot, baseline_hot)
+        is_hot = hot >= hot_min_px or strong_close
+        return is_hot, ambient, max_t, hot, spatial_hot, baseline_hot
 
     def _run_door_watch(self) -> None:
         """Instant, persistent thermal-only watch (Stage 1).
 
         - Starts at t=0s when the door opens (optional entry_delay defaults to 0s).
-        - Polls AMG8833 at ~4 Hz with a 6-sample (~1.5 s) sliding window so room
-          temperature drift never accumulates while the door stays open.
+        - Polls AMG8833 at ~4 Hz with a 12-sample (~3.0 s) sliding window and
+          per-pixel AWAY baseline subtraction (with spatial fallback when armed
+          with the door already open).
         - Stays active for the entire time the door remains open (catching late /
           hesitant intruders) PLUS `post_close_watch` seconds after the door
           closes (catching quick-slip intruders who shut the door immediately).
-        - Keeps OV5647 completely OFF until sustained body heat (>=2 of last 6
-          samples) triggers Stage 2 camera verification.
+        - Keeps OV5647 completely OFF until sustained body heat (>=2 hits in
+          the sliding window) triggers Stage 2 camera verification.
         """
         if self.entry_delay > 0:
             deadline = time.monotonic() + self.entry_delay
@@ -453,7 +509,10 @@ class Firmware:
                 time.sleep(min(0.2, max(0.01, deadline - time.monotonic())))
             self._set_led("yellow", False)
 
-        recent_hot: collections.deque[int] = collections.deque(maxlen=6)
+        window_len = max(2, int(THERMAL.get("confirm_window", 12)))
+        recent_hot: collections.deque[int] = collections.deque(maxlen=window_len)
+        with self._thermal_lock:
+            watch_bg = list(self._thermal_baseline) if self._thermal_baseline is not None else None
         closed_since: float | None = None
         cooldown_until = 0.0
         logged_false_alarm = False
@@ -493,13 +552,24 @@ class Firmware:
                 heat_confirmed = True
             else:
                 try:
-                    is_hot, ambient, max_t, hot = self._sample_thermal()
+                    is_hot, ambient, max_t, hot, sp_hot, bg_hot = self._sample_thermal(
+                        baseline=watch_bg
+                    )
                     recent_hot.append(1 if is_hot else 0)
                     hits = sum(recent_hot)
                     if is_hot or sample_idx <= 2 or sample_idx % 8 == 0:
                         self._log(
-                            "thermal %d: amb=%.1fC max=%.1fC hot=%d/%d win_hits=%d/2"
-                            % (sample_idx, ambient, max_t, hot, THERMAL["hot_min_pixels"], hits)
+                            "thermal %d: amb=%.1fC max=%.1fC hot=%d/%d (sp=%d bg=%d) win_hits=%d/2"
+                            % (
+                                sample_idx,
+                                ambient,
+                                max_t,
+                                hot,
+                                THERMAL["hot_min_pixels"],
+                                sp_hot,
+                                bg_hot,
+                                hits,
+                            )
                         )
                     if hits >= 2:
                         heat_confirmed = True
@@ -513,7 +583,7 @@ class Firmware:
                         return
                     self.state = State.VERIFYING
 
-                self._log("heat confirmed -> Stage 2 camera verification (YOLO + consensus LBPH)…")
+                self._log("heat confirmed -> Stage 2 camera verification (YOLO + face consensus)…")
                 decision, owner_name, frame, summary, people_count = self._verify_camera(
                     thermal_hits=hits
                 )
@@ -550,6 +620,15 @@ class Firmware:
                 self._emit_event("non_intrusion", summary or "no human verified")
                 self._log("non-intrusion: %s" % (summary or "no human verified"))
                 logged_false_alarm = True
+                # Adapt watch baseline to the warm empty doorway so a sunny hallway
+                # does not re-trigger repeatedly while still catching a late intruder.
+                if thermal_avail and watch_bg is not None:
+                    try:
+                        px = self._read_thermal_pixels()
+                        if px and len(px) == len(watch_bg):
+                            watch_bg = [float(p) for p in px]
+                    except Exception:
+                        pass
                 with self._state_lock:
                     if self.state != State.VERIFYING:
                         return

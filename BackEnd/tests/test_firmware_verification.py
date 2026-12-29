@@ -696,5 +696,75 @@ def test_silence_endpoint_and_user_scoped_contacts(tmp_path, monkeypatch):
         assert hb_ack.json()["silence_alarm"] is False
 
 
+def test_thermal_baseline_cancels_warm_enclosure_and_catches_close_person():
+    """Live warm-enclosure empty grid stays cold; person filling half the FOV triggers via baseline."""
+    from firmware import State
+
+    # Real 8x8 empty-room frame captured from the Pi inside its enclosure (warm corners)
+    empty_enclosure = [
+        25.25, 25.25, 25.00, 26.00, 26.75, 26.50, 27.25, 28.25,
+        25.00, 24.25, 24.75, 25.50, 26.75, 25.50, 26.00, 26.75,
+        25.00, 23.00, 24.75, 24.75, 25.00, 24.75, 25.50, 25.75,
+        25.75, 24.50, 24.75, 24.50, 25.00, 25.50, 25.25, 26.00,
+        25.75, 25.50, 25.50, 24.75, 24.75, 25.00, 25.00, 25.25,
+        26.25, 25.25, 25.75, 25.00, 25.00, 24.75, 25.25, 25.75,
+        25.75, 25.75, 24.75, 26.00, 25.00, 25.50, 25.50, 26.75,
+        25.50, 26.25, 26.00, 26.00, 25.75, 26.25, 26.50, 26.75,
+    ]
+    # Person fills half the 8x8 FOV (~27.0-28.75 C): drags median up to ~27.0 C
+    # so spatial max-median is only 1.75 C, yet baseline delta is +2.0 to +3.5 C.
+    occupied_room = list(empty_enclosure)
+    for r in range(1, 6):
+        for c in range(1, 7):
+            occupied_room[r * 8 + c] = 27.25 if (r, c) not in ((2, 3), (2, 4), (3, 3), (3, 4)) else 28.50
+
+    reed = _FakeReed(is_open=False)
+    fw, _cam, _alarms, _events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=[empty_enclosure, empty_enclosure, occupied_room],
+    )
+    try:
+        # Spatial fallback on empty warm enclosure must NOT false-trigger
+        is_hot_sp, _, _, _, sp_empty, _ = fw._sample_thermal(baseline=None)
+        assert is_hot_sp is False
+        assert sp_empty < 3
+
+        # Learn empty-room AWAY baseline, then confirm empty stays cold
+        fw._thermal_baseline = list(empty_enclosure)
+        is_hot_bg_empty, _, _, _, _, bg_empty = fw._sample_thermal(baseline=fw._thermal_baseline)
+        assert is_hot_bg_empty is False
+        assert bg_empty == 0
+
+        # Person enters -> baseline detects massive body-heat delta immediately
+        is_hot_occ, _, _, _, _, bg_occ = fw._sample_thermal(baseline=fw._thermal_baseline)
+        assert is_hot_occ is True
+        assert bg_occ >= 10
+    finally:
+        fw.stop()
+
+
+def test_thermal_confirm_window_catches_spaced_warm_room_hits():
+    """Two hot hits 7 samples apart (~1.75 s) confirm inside the 12-sample (~3 s) window."""
+    from firmware import State
+
+    reed = _FakeReed(is_open=True)
+    # 1 hot hit, 6 borderline cold frames, then 2nd hot hit (previously dropped by maxlen=6)
+    thermal_script = [_hot_pixels()] + [_cold_pixels()] * 6 + [_hot_pixels()] * 5
+    fw, cam_opens, alarms, _events, _modes = _make_fw(
+        reed=reed,
+        thermal_script=thermal_script,
+        person_script=[[(100, 50, 300, 450, 0.80, 0)]] * 15,
+        face_script=[[{"box": (140, 80, 90, 90), "name": "unknown", "distance": 75.0, "match": False, "sharpness": 80.0}]] * 15,
+    )
+    try:
+        fw._on_door_open()
+        assert _wait_until(lambda: len(alarms) == 1, timeout=2.5)
+        assert fw.state == State.ALARM
+        assert cam_opens["count"] == 1
+    finally:
+        fw.stop()
+
+
+
 
 

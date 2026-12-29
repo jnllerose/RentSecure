@@ -49,6 +49,14 @@ router = APIRouter(prefix="/api", tags=["face-enrollment"])
 PREVIEW_DIR = Path(__file__).resolve().parents[2] / "previews"
 
 
+def _clear_preview(owner_id: int) -> None:
+    """Remove any cached face preview JPEG so a new session never shows a stale frame."""
+    try:
+        (PREVIEW_DIR / ("owner_%d.jpg" % owner_id)).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _require_owner(device: dict) -> int:
     owner = device.get("owner_user_id")
     if owner is None:
@@ -238,6 +246,7 @@ def start_face_enrollment(
     device.face_status = "pending"
     device.face_image_count = 0
     db.commit()
+    _clear_preview(user["user_id"])
     return {"status": "pending", "device_id": device.device_id}
 
 
@@ -388,6 +397,7 @@ def cancel_face_enrollment(
     device.face_status = "not_enrolled"
     device.face_image_count = 0
     db.commit()
+    _clear_preview(user["user_id"])
     return {"status": "not_enrolled", "device_id": device.device_id}
 
 

@@ -28,9 +28,11 @@ THERMAL = {
     # 0x68 = when ADDR is tied to GND
     "frames": 10,          # how many 8x8 readings the test prints
     "interval": 0.5,       # seconds between readings (~2 Hz, like the real system)
-    "hot_delta_c": 2.0,    # a pixel counts as "hot" if >= ambient + this (C)
+    "hot_delta_c": 1.75,   # spatial fallback: pixel >= frame median + this (C)
+    "baseline_delta_c": 1.5,  # per-pixel AWAY baseline: pixel >= empty_bg[i] + this (C)
     "hot_min_c": 25.0,     # ... and also above this absolute temperature (C)
     "hot_min_pixels": 3,   # minimum hot pixels to call it a "person-like" blob
+    "confirm_window": 12,  # sliding window samples (~3.0 s at 4 Hz) needing >=2 hits
 }
 
 # ---------------------------------------------------------------------------

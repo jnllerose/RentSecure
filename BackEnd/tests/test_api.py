@@ -547,6 +547,22 @@ def test_fast_face_preview_raw_jpeg_and_since(client, device_headers, tmp_path, 
     assert second["unchanged"] is True
     assert second["frame"] is None
 
+    # Starting a new enrollment clears any stale cached preview frame on disk
+    assert client.post("/api/face-enrollment").status_code == 202
+    after_start = client.get("/api/face-preview").json()
+    assert after_start["frame"] is None
+    assert after_start["updated_at"] is None
+
+    # Upload a fresh frame then cancel -> cache is cleared again
+    assert client.post(
+        "/api/device/face-preview",
+        content=jpeg_bytes,
+        headers={**device_headers, "Content-Type": "image/jpeg"},
+    ).status_code == 200
+    assert client.get("/api/face-preview").json()["frame"] is not None
+    assert client.post("/api/face-enrollment/cancel").status_code == 200
+    assert client.get("/api/face-preview").json()["frame"] is None
+
 
 def test_local_media_upload_and_event_video_patch(client, device_headers, tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIA_DIR", str(tmp_path / "media"))
