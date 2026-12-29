@@ -17,6 +17,7 @@ Each `.typ` file compiles to the matching `.pdf` via Typst.
 | 05 | `05-api-reference` | Full REST, WebSocket, BLE GATT, and local LAN (`:8081`) API reference |
 | 06 | `06-security` | JWT, per-device auth, BLE HMAC auth, LAN tokens, media signing, privacy & safety |
 | 07 | `07-onboarding-flows` | BLE onboarding, history-preserving ownership transfer, daily use, recovery |
+| 08 | `08-user-manual` | End-user manual (hardware LEDs, UPS wiring migration, APK, BLE setup, face, daily use, transfer) |
 
 ## Diagrams
 

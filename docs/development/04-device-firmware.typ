@@ -99,9 +99,9 @@ verify 4.95–5.15 V before powering). Full pinout and multimeter checklist are 
   [A7670C GSM], [Direct from 5 V UPS bus (+ 470–1000 µF & 100 nF caps), common GND; UART `/dev/serial0` @ 115200 (Pins 8/10)],
   [AMG8833 thermal], [I2C bus 1 (`0x69`/`0x68`), SDA Pin 3 / SCL Pin 5; `VIN` via onboard 3.3 V LDO; `INT` Pin 22 or unplugged],
   [OV5647 IR camera], [CSI ribbon (`camera_auto_detect=0`, `dtoverlay=ov5647`), 640×480],
-  [Reed switch (NO)], [GPIO 4 (Pin 7) + 10 kΩ pull-up / 1 kΩ series to GND (closed = LOW, open/cut = HIGH)],
+  [Reed switch (NO)], [GPIO 4 (Pin 7) + 10 kΩ pull-up / 1 kΩ series to GND (Pin 25 or GND bus; closed = LOW, open/cut = HIGH)],
   [INMP441 mic], [I2S (`googlevoicehat` overlay), 3.3 V Pin 17, SCK Pin 12, WS Pin 35, SD Pin 38 (`GPIO 20`), L/R GND],
-  [Buzzer & LEDs], [Buzzer active-LOW GPIO 24 (Pin 18); LEDs Red GPIO 5 (Pin 29), Green GPIO 23 (Pin 16), Yellow GPIO 27 (Pin 13) + 220 Ω],
+  [Buzzer & LEDs], [Buzzer active-LOW GPIO 24 (Pin 18; `gpio=24=op,dh` in `config.txt`); LEDs Red GPIO 5 (Pin 29), Green GPIO 23 (Pin 16), Yellow GPIO 27 (Pin 13) + 220 Ω, cathode Pin 25 / GND bus],
 )
 
 == 6. Services & Diagnostics

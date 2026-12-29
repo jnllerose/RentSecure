@@ -12,7 +12,25 @@ This is the authoritative hardware wiring reference for the Raspberry Pi 4 Model
 
 ---
 
-## 1. Power Distribution (5 V 3 A UPS → Star Power Bus)
+## 1. Migration from Previous USB-C Wiring (What Moves & What Stays!)
+
+If your sensors were previously plugged directly into the Pi header while
+powered via USB-C, **every GPIO signal/data pin stays on the exact same pin**.
+Only **4 power/ground wires** move off Pins 2, 4, 6, and 39 so the 5 V 3 A UPS
+can safely feed those pins:
+
+| Pi Pin | Previously Connected | Now Connected To | Where the Old Sensor Wire Moves |
+| :--- | :--- | :--- | :--- |
+| **Pin 2 (5V)** | AMG8833 Thermal `VIN` (Orange) | **UPS `5V (+)` Bus** | Move AMG8833 `VIN` to the **UPS 5 V Bus** *(only if onboard 3.3 V LDO verified; otherwise Pin 1/17 3.3 V)* |
+| **Pin 4 (5V)** | A7670C GSM `VCC` (Red) | **UPS `5V (+)` Bus** | Move A7670C `VCC` directly to the **UPS 5 V Bus** (+ 470–1000 µF & 100 nF caps) — eliminates LTE brownouts! |
+| **Pin 6 (GND)** | Status LEDs Common Cathode | **UPS `GND (-)` Bus** | Move LED Common Cathode to **Pin 25 (GND)** *(free)* or the **UPS GND Bus** |
+| **Pin 39 (GND)** | Reed Switch GND | **UPS `GND (-)` Bus** | Move Reed Switch GND to **Pin 25 (GND)** or the **UPS GND Bus** |
+
+> **Unchanged pins (leave as-is):** Thermal `SDA` (Pin 3), `SCL` (Pin 5), `GND` (Pin 30), `INT` (Pin 22/unplugged); Mic `VDD` (Pin 17), `GND` (Pin 14), `SCK` (Pin 12), `WS` (Pin 35), `SD` (Pin 38), `L/R` (Pin 9); LEDs Red (Pin 29), Green (Pin 16), Yellow (Pin 13); Buzzer `VCC` (Pin 1), `I/O` (Pin 18), `GND` (Pin 20); GSM `TXD` (Pin 10), `RXD` (Pin 8), `GND` (Pin 34); Reed signal (Pin 7 + 10 kΩ to Pin 1); Camera CSI ribbon.
+
+---
+
+## 2. Power Distribution (5 V 3 A UPS → Star Power Bus)
 
 Wire the UPS `5V OUT (+)` and `GND (-)` to a small terminal block / perfboard
 power bus (recommended: **3 A inline fuse or PTC polyfuse** + optional **5.6 V
@@ -33,7 +51,7 @@ SMBJ5.0A TVS diode** across 5 V and GND):
 
 ---
 
-## 2. Component-by-Component Wiring
+## 3. Component-by-Component Wiring
 
 ### 2.1 5 V 3 A UPS (GPIO Power Input — replaces USB-C)
 
@@ -73,14 +91,14 @@ SMBJ5.0A TVS diode** across 5 V and GND):
 | Red | Pin 29 (GPIO 5) | Red LED anode | Blinking = Alarm, Steady = Fault |
 | Green | Pin 16 (GPIO 23) | Green LED anode | Steady = Away (Armed) |
 | Yellow | Pin 13 (GPIO 27) | Yellow LED anode | Steady = Home, Blinking = Exit/Entry Delay |
-| Common | Pin 6 / GND Bus | Common cathode | ✅ Shared GND |
+| Common | **Pin 25 (GND)** or GND Bus | Common cathode | ✅ Moved off Pin 6 so UPS GND uses Pin 6 |
 
 ### 2.5 Active Buzzer (3-pin Module)
 
 | Wire color | Raspberry Pi pin | Signal | Note |
 | :--- | :--- | :--- | :--- |
 | Red | Pin 1 (3.3V) *(or 5 V Bus if 5V-only)* | `VCC` | Verify loudness with `test_buzzer.py` |
-| Yellow | Pin 18 (GPIO 24) | `I/O` | Active-LOW in `config.py` |
+| Yellow | Pin 18 (GPIO 24) | `I/O` | Active-LOW in `config.py`; add `gpio=24=op,dh` in `/boot/firmware/config.txt` to prevent brief buzz during boot/restart |
 | Black | Pin 20 (GND) | `GND` | ✅ |
 
 ### 2.6 A7670C 4G LTE GSM Module (UART)
@@ -97,7 +115,7 @@ SMBJ5.0A TVS diode** across 5 V and GND):
 ```
 Pi 3.3V (Pin 1) ──[10 kΩ]──┬──[1 kΩ]──► GPIO 4 (Pin 7)
                            │
-                   [NO Reed Switch] ──► GND (Pin 39 / GND Bus)
+                   [NO Reed Switch] ──► GND (Pin 25 or GND Bus)
 ```
 
 - Door CLOSED (magnet near) → reed closed → `GPIO 4 = LOW` (secure).
@@ -110,12 +128,12 @@ Pi 3.3V (Pin 1) ──[10 kΩ]──┬──[1 kΩ]──► GPIO 4 (Pin 7)
 
 ---
 
-## 3. Annotated 40-Pin Header Map (UPS GPIO Powered)
+## 4. Annotated 40-Pin Header Map (UPS GPIO Powered)
 
 ```
        3V3 [Buzzer/Reed] (1)  (2)  5V IN [UPS 5V Bus (+)]
  SDA [Thermal] GPIO2     (3)  (4)  5V IN [UPS 5V Bus (+)]
- SCL [Thermal] GPIO3     (5)  (6)  GND   [UPS GND Bus (-) / LED cathode]
+ SCL [Thermal] GPIO3     (5)  (6)  GND   [UPS GND Bus (-)]
  [Reed Switch] GPIO4     (7)  (8)  GPIO14 TXD [GSM → module RXD]
  GND [Mic L/R]           (9)  (10) GPIO15 RXD [GSM ← module TXD]
                GPIO17   (11)  (12) GPIO18 PCM_CLK [Mic SCK]
@@ -125,7 +143,7 @@ Pi 3.3V (Pin 1) ──[10 kΩ]──┬──[1 kΩ]──► GPIO 4 (Pin 7)
                GPIO10   (19)  (20) GND [Buzzer GND]
                GPIO9    (21)  (22) GPIO25 [Thermal INT (optional)]
                GPIO11   (23)  (24) GPIO8  ( )
- GND                    (25)  (26) GPIO7  ( )
+ GND [LEDs / Reed GND]  (25)  (26) GPIO7  ( )
                GPIO0    (27)  (28) GPIO1  ( )
  [LED Red]     GPIO5    (29)  (30) GND [Thermal GND]
                GPIO6    (31)  (32) GPIO12 ( )
@@ -137,7 +155,7 @@ Pi 3.3V (Pin 1) ──[10 kΩ]──┬──[1 kΩ]──► GPIO 4 (Pin 7)
 
 ---
 
-## 4. Safety Notes & Pre-Power Multimeter Checklist
+## 5. Safety Notes & Pre-Power Multimeter Checklist
 
 ### 4.1 Thermal `VIN` (5 V vs 3.3 V)
 - Power the AMG8833 breakout alone first; measure `SDA→GND` and `SCL→GND`. Both must read **~3.3 V**, never 5 V.
