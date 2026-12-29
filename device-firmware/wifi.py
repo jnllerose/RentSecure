@@ -26,6 +26,10 @@ def list_ssids():
 def connect(ssid, password=""):
     """Connect to a WiFi network. Returns (ok, message)."""
     try:
+        subprocess.run(
+            ["nmcli", "device", "set", "wlan0", "managed", "yes"],
+            capture_output=True, text=True, timeout=5,
+        )
         cmd = ["nmcli", "dev", "wifi", "connect", ssid]
         if password:
             cmd += ["password", password]
@@ -33,6 +37,30 @@ def connect(ssid, password=""):
         return r.returncode == 0, (r.stdout or r.stderr).strip()
     except Exception as e:
         return False, str(e)
+
+
+def forget_saved_wifi():
+    """Remove all saved Wi-Fi connection profiles via nmcli (for factory reset)."""
+    removed = []
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "UUID,NAME,TYPE", "con", "show"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+        for line in out.splitlines():
+            parts = line.split(":")
+            if len(parts) >= 3 and parts[-1] == "802-11-wireless":
+                uuid = parts[0]
+                name = ":".join(parts[1:-1])
+                res = subprocess.run(
+                    ["nmcli", "con", "delete", "uuid", uuid],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if res.returncode == 0:
+                    removed.append(name or uuid)
+    except Exception:
+        pass
+    return removed
 
 
 def is_online():

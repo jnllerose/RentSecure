@@ -49,16 +49,39 @@ def wipe():
     return removed
 
 
-def reset_for_transfer(name: str = "") -> dict:
+def reset_for_transfer(name: str = "", forget_wifi: bool = False) -> dict:
     """Wipe local owner data and provision a fresh unpaired device identity."""
     wipe()
+    if forget_wifi:
+        try:
+            import wifi
+
+            wifi.forget_saved_wifi()
+        except Exception:
+            pass
     return provision(name=name)
 
 
 if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Wipe RentSecure device for ownership transfer")
+    ap.add_argument("--forget-wifi", action="store_true", help="also delete saved Wi-Fi profiles")
+    ap.add_argument("--provision", action="store_true", help="provision a fresh unpaired identity")
+    args = ap.parse_args()
+
     removed = wipe()
     print("Wiped %d item(s):" % len(removed))
     for r in removed:
         print("  -", r)
-    print("\nDevice is ready for a new owner.")
-    print("Re-provision: python3 device_identity.py")
+    if args.forget_wifi:
+        import wifi
+
+        dropped = wifi.forget_saved_wifi()
+        print("Forgot %d Wi-Fi profile(s): %s" % (len(dropped), dropped))
+    if args.provision:
+        ident = provision()
+        print("Provisioned fresh unpaired device_id:", ident["device_id"])
+    else:
+        print("\nDevice is ready for a new owner.")
+        print("Re-provision: python3 device_identity.py")

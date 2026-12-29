@@ -35,6 +35,7 @@ def test_ble_pairing_auth_and_factory_reset(tmp_path, monkeypatch):
     monkeypatch.setattr(reset, "FACE_MODEL", [])
     monkeypatch.setattr(wifi, "current_ssid", lambda: "HomeWiFi")
     monkeypatch.setattr(wifi, "get_lan_ip", lambda iface="wlan0": "192.168.1.50")
+    monkeypatch.setattr(wifi, "forget_saved_wifi", lambda: ["HomeWiFi"])
 
     class DummyFirmware:
         class _S:

@@ -148,6 +148,7 @@ class Firmware:
 
         self.state = State.HOME
         self._pre_alarm_state = State.HOME
+        self._require_paired = bool(init_hardware)
         self.buzzer_enabled = True
         self._stop = threading.Event()
         self._state_lock = threading.RLock()
@@ -179,7 +180,11 @@ class Firmware:
             from gpiozero import Button, LED
 
             self.reed = Button(REED["gpio"], pull_up=True, bounce_time=0.05)
-            self.buzzer = LED(BUZZER["gpio"], active_high=BUZZER.get("active_high", False))
+            self.buzzer = LED(
+                BUZZER["gpio"],
+                active_high=BUZZER.get("active_high", False),
+                initial_value=False,
+            )
             self.leds = {name: LED(pin) for name, pin in LEDS.items()}
         except Exception as e:
             print("[firmware] GPIO init failed:", e)
@@ -823,8 +828,22 @@ class Firmware:
         self._set_led("red", False)
 
     # -------------------------------------------------------------- voice SOS
+    def _is_paired(self) -> bool:
+        if not self._require_paired:
+            return True
+        try:
+            from device_identity import load_identity
+
+            ident = load_identity()
+            return bool(ident and ident.get("paired", False))
+        except Exception:
+            return False
+
     def _voice_loop(self) -> None:
         def on_sos(phrase):
+            if not self._is_paired():
+                self._log("VOICE SOS ignored (device unpaired): '%s'" % phrase)
+                return
             self._log("VOICE SOS: '%s'" % phrase)
             self._trigger_alarm(source="voice_sos", details="Heard wake phrase: %s" % phrase)
 

@@ -301,7 +301,7 @@ class BleCommandHandler:
                 self.firmware.disarm()
                 with self.firmware._face_lock:
                     self.firmware.face = None
-            new_ident = reset_for_transfer()
+            new_ident = reset_for_transfer(forget_wifi=True)
             if self.cloud is not None and hasattr(self.cloud, "reload_after_reset"):
                 self.cloud.reload_after_reset(new_ident)
             return {
